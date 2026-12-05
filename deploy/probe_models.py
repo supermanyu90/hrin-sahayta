@@ -52,7 +52,11 @@ def probe_flash(project: str, model: str, location: str) -> bool:
 
 
 async def main(project: str) -> int:
-    live = next(((m, loc) for m, loc in LIVE_CANDIDATES if await probe_live(project, m, loc)), None)
+    live = None
+    for m, loc in LIVE_CANDIDATES:
+        if await probe_live(project, m, loc):
+            live = (m, loc)
+            break
     flash = next(((m, loc) for m, loc in FLASH_CANDIDATES if probe_flash(project, m, loc)), None)
     if not live or not flash:
         print("NO_MODEL", file=sys.stderr)
