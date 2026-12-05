@@ -7,8 +7,8 @@
 #   https://vertexaisearch.cloud.google.com/oauth-redirect
 #   https://vertexaisearch.cloud.google.com/static/oauth/oauth.html
 #
-# Then:   APP_ID=hrin-sahayta_1796453375538 bash deploy/setup_ge_oauth.sh
-# It asks for the client ID and secret (typed by you, never echoed or stored in
+# Then:   CLIENT_ID=... APP_ID=hrin-sahayta_1796453375538 bash deploy/setup_ge_oauth.sh
+# It asks for the secret (and the client ID if not given) (typed by you, never echoed or stored in
 # a file), and then:
 #   1. creates a Gemini Enterprise authorization resource for that client,
 #      asking only for openid + email,
@@ -25,7 +25,9 @@ TOKEN="$(gcloud auth print-access-token)"
 API="https://global-discoveryengine.googleapis.com/v1alpha"
 H=(-H "Authorization: Bearer $TOKEN" -H "X-Goog-User-Project: $PROJECT" -H "Content-Type: application/json")
 
-read -r -p "OAuth client ID: " CLIENT_ID
+CLIENT_ID="${CLIENT_ID:-}"
+[ -n "$CLIENT_ID" ] || read -r -p "OAuth client ID: " CLIENT_ID
+echo "Client ID: $CLIENT_ID"
 read -r -s -p "OAuth client secret (hidden): " CLIENT_SECRET; echo
 [ -n "$CLIENT_ID" ] && [ -n "$CLIENT_SECRET" ] || { echo "Both are needed."; exit 1; }
 
