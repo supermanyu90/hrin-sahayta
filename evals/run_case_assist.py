@@ -160,7 +160,14 @@ async def main() -> int:
     for r in range(args.repeat):
         for sc in scenarios:
             try:
-                res = await run_scenario(sc, settings)
+                res = await asyncio.wait_for(run_scenario(sc, settings), timeout=120)
+            except TimeoutError:
+                res = {
+                    "id": sc["id"],
+                    "passed": False,
+                    "fails": ["timed out after 120 s"],
+                    "tools": [],
+                }
             except Exception as exc:  # noqa: BLE001
                 res = {"id": sc["id"], "passed": False, "fails": [repr(exc)], "tools": []}
             res["run"] = r + 1
