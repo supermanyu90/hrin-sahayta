@@ -90,7 +90,7 @@ for f in sorted((ROOT / "backend" / "corpus").glob("*.json")):
 r = call(
     "POST",
     f"{base}/dataStores/{STORE}/branches/default_branch/documents:import",
-    {"inlineSource": {"documents": docs}, "reconciliationMode": "FULL"},
+    {"inlineSource": {"documents": docs}, "reconciliationMode": "INCREMENTAL"},
 )
 print(f"  importing {len(docs)} legal summaries:", r.status_code)
 
