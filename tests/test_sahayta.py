@@ -409,6 +409,8 @@ def test_live_config_builds_with_and_without_optional_features():
     plain = build_config(s, Language.TAMIL, rich=False)
     assert plain.enable_affective_dialog is None and plain.proactivity is None
     assert len(rich.tools[0].function_declarations) == len(tools.TOOL_SCHEMAS)
+    # Seen live: the model said it was "preparing" the letter without calling the tool.
+    assert "IN THAT SAME TURN" in rich.system_instruction
 
 
 def test_no_third_party_ai_providers_in_code():
