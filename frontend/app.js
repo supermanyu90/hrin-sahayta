@@ -237,7 +237,7 @@
     const f = e.target.files && e.target.files[0];
     e.target.value = "";
     if (!f || !caseId) return;
-    note("tool", `📷 Reading your ${hint}…`);
+    note("tool", `📷 Reading your ${hint || "photo"}…`);
     const fd = new FormData();
     fd.append("file", f);
     fd.append("hint", hint);
@@ -249,7 +249,7 @@
     }
     const view = await r.json();
     renderCase(view);
-    note("tool", view.parser === "gemini" ? "✓ Read by Gemini" : "✓ Read (sample data — Gemini unavailable)");
+    note("tool", view.parser === "gemini" ? "✓ Read by Gemini" : "✓ Read (offline demo data)");
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "document_ready" }));
   });
 })();

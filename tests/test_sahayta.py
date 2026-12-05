@@ -420,3 +420,22 @@ def test_no_third_party_ai_providers_in_code():
         text = path.read_text(encoding="utf-8").lower()
         for word in banned:
             assert word not in text, f"{word} found in {path.relative_to(root)}"
+
+
+def test_failed_gemini_read_never_substitutes_demo_data(client, monkeypatch):
+    """Seen live: a slow read fell back to the seeded demo loan and the agent quoted it."""
+    from backend.adapters import gemini
+    from backend.adapters.base import AdapterError
+    from backend.config import get_settings
+
+    async def boom(self, image, **kw):
+        raise AdapterError("gemini", "timed out")
+
+    monkeypatch.setattr(get_settings(), "google_cloud_project", "p")
+    monkeypatch.setattr(gemini.GeminiDocumentParser, "parse", boom)
+    cid = client.post("/api/cases", data={"language": "hi"}).json()["case_id"]
+    r = client.post(
+        f"/api/cases/{cid}/document", files={"file": ("a.jpg", b"\xff\xd8x", "image/jpeg")}
+    )
+    assert r.status_code == 503 and "take it again" in r.json()["detail"]
+    assert client.get(f"/api/cases/{cid}").json()["money"] is None

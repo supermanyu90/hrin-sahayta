@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     #: Where the Flash model runs (document vision, prose pass).
     flash_location: str = "global"
     flash_model: str = "gemini-3.8-flash"
-    provider_timeout_seconds: float = Field(default=40.0, gt=0)
+    provider_timeout_seconds: float = Field(default=55.0, gt=0)
 
     # --- Firestore -----------------------------------------------------------
     #: "firestore" uses Cloud Firestore; "memory" keeps cases in this process.

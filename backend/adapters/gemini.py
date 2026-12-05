@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=4)
-def vertex_client(project: str, location: str):
+def vertex_client(project: str, location: str, timeout_s: float = 50.0):
     """One client per (project, location); the SDK client is reusable."""
     try:
         from google import genai
@@ -39,7 +39,10 @@ def vertex_client(project: str, location: str):
         project=project,
         location=location,
         http_options=types.HttpOptions(
-            timeout=25_000,
+            # One attempt gets most of the budget: a vision read on a Gemini 3
+            # model can take 20-30 s, and a 25 s per-attempt cap turned slow
+            # successes into timeouts in the first live test.
+            timeout=int(timeout_s * 1000),
             retry_options=types.HttpRetryOptions(
                 attempts=2, initial_delay=0.5, max_delay=2.0, http_status_codes=[500, 502, 503, 504]
             ),
@@ -77,7 +80,7 @@ class GeminiDocumentParser(DocumentParser):
     ) -> ParsedDocument:
         from google.genai import types
 
-        client = vertex_client(self._project, self._location)
+        client = vertex_client(self._project, self._location, self._timeout - 5)
         prompt = (
             "Extract every fact this document actually shows. Leave anything you "
             "cannot read as null.\n"
@@ -93,6 +96,11 @@ class GeminiDocumentParser(DocumentParser):
                         response_mime_type="application/json",
                         response_json_schema=DocumentExtraction.model_json_schema(),
                         temperature=0,
+                        # Reading printed fields off a page needs little reasoning;
+                        # the default thinking level made reads take over 40 s.
+                        thinking_config=types.ThinkingConfig(
+                            thinking_level=types.ThinkingLevel.LOW
+                        ),
                     ),
                 ),
                 self._timeout,

@@ -172,7 +172,11 @@ class LiveRelay:
             return self._connect(build_config(self.settings, self.case.language, rich=rich))
         from backend.adapters.gemini import vertex_client
 
-        client = vertex_client(self.settings.google_cloud_project, self.settings.live_location)
+        client = vertex_client(
+            self.settings.google_cloud_project,
+            self.settings.live_location,
+            self.settings.provider_timeout_seconds,
+        )
         return client.aio.live.connect(
             model=self.settings.live_model,
             config=build_config(self.settings, self.case.language, rich=rich),

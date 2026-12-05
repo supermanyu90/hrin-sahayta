@@ -124,18 +124,24 @@ async def upload_document(
     image = strip_image_metadata(image)
 
     s = get_settings()
-    parser_used = "mock"
-    parsed = None
     if s.has_google:
         from backend.adapters.gemini import GeminiDocumentParser
 
         try:
             parsed = await GeminiDocumentParser(s).parse(image, mime_type=mime, hint=hint)
-            parser_used = "gemini"
         except AdapterError as exc:
-            log.warning("Gemini document parse failed (%s); using the seeded parse", exc)
-    if parsed is None:
+            # Never fall back to the seeded demo parse here: that would analyse
+            # someone else's loan as if it were this borrower's.
+            log.warning("Gemini document parse failed: %s", exc)
+            raise HTTPException(
+                status_code=503,
+                detail="Could not read that photo just now. Please take it again in good light and resend.",
+            ) from exc
+        parser_used = "gemini"
+    else:
+        # Offline development only: the seeded demo parse, clearly labelled.
         parsed = await MockDocumentParser().parse(image, hint=hint)
+        parser_used = "mock"
     del image  # never stored
 
     combined, debt, report = merge_document(case.parsed_document, parsed)
