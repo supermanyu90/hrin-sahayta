@@ -7,7 +7,7 @@
 #
 # Safe to re-run: every step checks before it creates.
 # Cost guards: min-instances 0 (no idle charge), max-instances 2, and a budget
-# alert at 25/50/90% of US$100 that counts spend BEFORE credits.
+# alert at 25/50/90% of the credit (US$100 or ₹9,200) counting spend BEFORE credits.
 set -euo pipefail
 
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
@@ -49,11 +49,13 @@ for S in hs-counsellor-passcode hs-apps-script-secret; do
   fi
 done
 
-echo "==> Budget alert (US\$100, counts spend before credits)"
+echo "==> Budget alert (the credit's value, counts spend before credits)"
 BILLING="$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName)' | sed 's|billingAccounts/||')"
+CURRENCY="$(gcloud billing accounts describe "$BILLING" --format='value(currencyCode)' 2>/dev/null || echo USD)"
+case "$CURRENCY" in INR) BUDGET="${BUDGET:-9200INR}" ;; *) BUDGET="${BUDGET:-100${CURRENCY}}" ;; esac
 if [ -n "$BILLING" ] && ! gcloud billing budgets list --billing-account="$BILLING" --format='value(displayName)' 2>/dev/null | grep -q "Hrin Sahayta"; then
   gcloud billing budgets create --billing-account="$BILLING" --display-name="Hrin Sahayta credits" \
-    --budget-amount=100USD --credit-types-treatment=EXCLUDE_ALL_CREDITS \
+    --budget-amount="$BUDGET" --credit-types-treatment=EXCLUDE_ALL_CREDITS \
     --filter-projects="projects/$PROJECT" \
     --threshold-rule=percent=0.25 --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 \
     >/dev/null && echo "   budget created" || echo "   (could not create budget — set one in Billing > Budgets)"
