@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hrin Sahayta · Counsellor console</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar">
+  <div>
+    <h1>Counsellor console</h1>
+    <div class="sub">Review, edit and approve before anything is sent</div>
+  </div>
+  <div class="spacer"></div>
+  <input id="pass" type="password" placeholder="Passcode" style="padding:8px;border-radius:8px;border:0">
+  <button id="load" class="pill" style="border:0;cursor:pointer">Load cases</button>
+</header>
+<div class="console">
+  <div class="list" id="list"><p style="color:var(--muted)">Enter the passcode to see cases.</p></div>
+  <div id="detail"></div>
+</div>
+<script src="/static/counsellor.js"></script>
+</body>
+</html>

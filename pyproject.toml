@@ -1,0 +1,9 @@
+[project]
+name = "hrin-sahayta"
+version = "0.1.0"
+description = "Hrin Sahayta: a Gemini Live voice agent for borrowers' loan rights in India, on Google Cloud"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

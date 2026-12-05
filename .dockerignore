@@ -1,0 +1,9 @@
+.git
+.venv
+__pycache__
+tests
+docs
+apps_script
+deploy
+*.pyc
+.env

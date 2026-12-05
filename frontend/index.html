@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#002351">
+  <title>Hrin Sahayta · ऋण सहायता</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar">
+  <div>
+    <h1>Hrin Sahayta · ऋण सहायता</h1>
+    <div class="sub">Your loan rights, in your language</div>
+  </div>
+  <div class="spacer"></div>
+  <span class="pill" id="ref"></span>
+</header>
+
+<main>
+  <section id="start" class="card">
+    <p style="margin-top:0">Choose your language · अपनी भाषा चुनें</p>
+    <div class="lang-grid" id="langs">
+      <button data-lang="hi" class="on">हिन्दी</button>
+      <button data-lang="mr">मराठी</button>
+      <button data-lang="ta">தமிழ்</button>
+      <button data-lang="te">తెలుగు</button>
+      <button data-lang="bho">भोजपुरी</button>
+      <button data-lang="en">English</button>
+    </div>
+    <p style="font-size:14px;color:var(--muted)">Speak freely — mixing languages is fine. You can interrupt at any time.</p>
+    <button class="big" id="go">🎙 Start talking</button>
+    <p class="disclaimer">This gives information and drafts, not legal advice. Nothing is sent to your lender without your yes and a paralegal's approval. Photos and audio are never stored.</p>
+  </section>
+
+  <div class="chips hidden" id="chips">
+    <span class="chip live" id="st">● Connecting…</span>
+    <span class="chip lat hidden" id="lat"></span>
+    <span class="chip" id="model"></span>
+    <span class="chip hidden" id="tok"></span>
+  </div>
+
+  <section id="thread"></section>
+
+  <section id="caseCard" class="card hidden">
+    <div id="moneyBox"></div>
+    <div id="findingsBox"></div>
+    <div id="actionsBox"></div>
+    <p class="disclaimer">Information and a draft, not legal advice. Check your lender on RBI's list of registered NBFCs. Show this to a lawyer or free legal aid clinic before you file.</p>
+  </section>
+</main>
+
+<div class="dock hidden" id="dock">
+  <div class="row">
+    <button class="mic" id="mic" title="Mute / unmute">🎙</button>
+    <button class="cam" id="cam" title="Photograph your loan paper or notice">📷</button>
+    <input type="text" id="typed" placeholder="Or type here…" autocomplete="off">
+    <button class="person" id="person">Talk to a person</button>
+  </div>
+</div>
+
+<dialog id="docDialog">
+  <p style="margin-top:0"><b>What are you photographing?</b></p>
+  <button class="big" data-hint="loan paper">Loan paper / agreement</button>
+  <button class="big" data-hint="recovery notice" style="background:var(--maroon)">Notice / message from agent</button>
+  <button data-hint="" style="border:0;background:none;color:var(--muted)">Cancel</button>
+</dialog>
+<input type="file" id="file" accept="image/*" capture="environment" class="hidden">
+
+<script src="/static/app.js"></script>
+</body>
+</html>
