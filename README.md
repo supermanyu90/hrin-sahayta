@@ -12,6 +12,9 @@ a complaint to the lender's Nodal Officer as a **Google Doc**. It books a parale
 
 > Information and drafts, not legal advice. Every answer says so.
 
+**Live demo:** <https://hrin-sahayta-635650859046.asia-south1.run.app>. It runs Gemini 3.8 Live
+in asia-south1 (Mumbai). Use Chrome on a phone or laptop, and allow the microphone.
+
 Hrin Sahayta is the Google Cloud successor to
 [Hrin Vidhi](https://github.com/supermanyu90/hrin-vidhi). It reuses Hrin Vidhi's tested,
 deterministic core unchanged:
