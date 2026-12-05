@@ -83,9 +83,18 @@ echo "==> BigQuery, Vertex AI Search, latency metric"
 pip install --quiet --user google-auth requests >/dev/null 2>&1 || true
 python3 deploy/setup_extras.py "$PROJECT" || echo "   (extras setup reported problems above; the app still runs without them)"
 
+# On a re-deploy, keep what the running service already uses unless overridden.
+EXISTING="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT" --format=json 2>/dev/null || true)"
+if [ -n "$EXISTING" ]; then
+  prev() { python3 -c "import json,sys; d=json.load(sys.stdin); e={x['name']:x.get('value','') for x in d['spec']['template']['spec']['containers'][0].get('env',[])}; print(e.get('$1',''))" <<<"$EXISTING"; }
+  APPS_SCRIPT_URL="${APPS_SCRIPT_URL:-$(prev APPS_SCRIPT_URL)}"
+  LIVE_MODEL="${LIVE_MODEL:-$(prev LIVE_MODEL)}"; LIVE_LOCATION="${LIVE_LOCATION:-$(prev LIVE_LOCATION)}"
+  FLASH_MODEL="${FLASH_MODEL:-$(prev FLASH_MODEL)}"; FLASH_LOCATION="${FLASH_LOCATION:-$(prev FLASH_LOCATION)}"
+fi
+
 echo "==> Checking which Gemini models this project can use"
 pip install --quiet --user "google-genai>=3.7" >/dev/null 2>&1 || true
-if [ -z "${LIVE_MODEL:-}" ] || [ -z "${FLASH_MODEL:-}" ]; then
+if [ -z "${LIVE_MODEL:-}" ] || [ -z "${FLASH_MODEL:-}" ] || [ -z "${LIVE_LOCATION:-}" ] || [ -z "${FLASH_LOCATION:-}" ]; then
   PROBE="$(python3 deploy/probe_models.py "$PROJECT")" || { echo "No usable Gemini model found — see the errors above."; exit 1; }
   eval "$PROBE"
 fi
