@@ -59,9 +59,33 @@ Counsellor console ── passcode ─▶ review · edit · approve ────
 - A person approves before anything is sent.
 - Photos and audio are never stored, and cases expire automatically via a Firestore time-to-live (TTL) policy.
 
+## Case Assist in Gemini Enterprise
+
+Counsellors and paralegals don't need a separate tool. **Case Assist** (`backend/assist/`) is a
+counsellor-facing agent published in **Gemini Enterprise** over the A2A protocol (v0.3). In the
+Gemini Enterprise app, a counsellor can ask:
+
+- "What needs my attention today?" It lists crisis hand-offs first, then letters awaiting approval.
+- "Summarise HS-CKA4Z". It returns the true cost, the rules broken with their sources, what the
+  borrower asked for, and the callback.
+- "Approve HS-CKA4Z, I'm Priya, send it". It previews the letter first. It sends only with a name
+  and an explicit yes, and the rules are shared with the web console (`backend/approvals.py`).
+
+It runs as a **private** Cloud Run service (`hrin-sahayta-assist`, `--no-allow-unauthenticated`).
+Gemini Enterprise calls it with a Google-signed ID token for its Discovery Engine service agent,
+which is the only identity allowed to invoke it. Gemini 3.8 Flash answers by calling tools over the
+same Firestore cases the voice agent writes.
+
+```bash
+bash deploy/deploy_assist.sh                         # private service + agent card
+APP_ID=<gemini-enterprise-app-id> bash deploy/register_agent.sh   # agents.create (A2A)
+APP_ID=<gemini-enterprise-app-id> bash deploy/ge_info.sh          # web-app link + agents
+```
+
 ## Google services used
 
-Gemini Live API (native audio), Gemini Flash, Vertex AI / Gemini Enterprise Agent Platform,
+Gemini Live API (native audio), Gemini Flash, Gemini Enterprise (custom A2A agent),
+Vertex AI / Gemini Enterprise Agent Platform,
 Cloud Run, Cloud Build, Artifact Registry, Firestore, Secret Manager, Cloud Logging,
 Cloud Billing budgets, and Google Apps Script (Docs, Calendar, Drive and Gmail via MailApp).
 
