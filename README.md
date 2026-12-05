@@ -80,31 +80,47 @@ function tools, run in bidirectional streaming mode against Gemini Live (`backen
 
 ## Case Assist in Gemini Enterprise
 
-Counsellors and paralegals don't need a separate tool. **Case Assist** (`backend/assist/`) is a
-counsellor-facing agent published in **Gemini Enterprise** over the A2A protocol (v0.3). In the
-Gemini Enterprise app, a counsellor can ask:
+Counsellors and paralegals don't need a separate tool. **Case Assist** (`backend/assist/`) is an
+**ADK** agent (Gemini 3.8 Flash) published in **Gemini Enterprise** over A2A (v0.3). It reads and
+acts on the same Firestore cases the voice agent writes. A counsellor can ask:
 
-- "What needs my attention today?" It lists crisis hand-offs first, then letters awaiting approval.
-- "Summarise HS-CKA4Z". It returns the true cost, the rules broken with their sources, what the
-  borrower asked for, and the callback.
-- "Approve HS-CKA4Z, I'm Priya, send it". It previews the letter first. It sends only with a name
-  and an explicit yes, and the rules are shared with the web console (`backend/approvals.py`).
+- "What needs my attention today?" Crisis hand-offs first, then letters awaiting approval, then
+  complaints due for the RBI Ombudsman.
+- "Summarise HS-CKA4Z". True cost, rules broken with sources, what the borrower asked for.
+- "Can an agent call the borrower's employer?" Answered from the legal corpus with sources.
+- "Preview the letter for HS-CKA4Z" → "Yes, send it" (in the next message).
+- "Which complaints are due for the Ombudsman?" / "Draft the Ombudsman complaint for HS-…".
 
-It runs as a **private** Cloud Run service (`hrin-sahayta-assist`, `--no-allow-unauthenticated`).
-Gemini Enterprise calls it with a Google-signed ID token for its Discovery Engine service agent,
-which is the only identity allowed to invoke it. Gemini 3.8 Flash answers by calling tools over the
-same Firestore cases the voice agent writes.
+**Enforced in code, not in the prompt**
+
+| Rule | Where |
+|---|---|
+| Acting needs the signed-in Gemini Enterprise user: OAuth token verified with Google, issued to our client, email on the counsellor roster | `assist/identity.py`, `assist/agent.py` |
+| Approval is two-step: `preview_approval` returns an id bound to the person, the exact letter text and the turn; `approve_and_send` accepts it only in a *later* message | `assist/agent.py` |
+| A letter with `[BLANKS]` never leaves | `approvals.py` |
+| Every approval is audited (BigQuery `approval_audit` + structured log) | `audit.py` |
+| Ombudsman eligibility is date arithmetic (30 days, or an unsatisfactory reply) | `assist/ombudsman.py` |
+| Voice agent: drafting a complaint or booking a callback is two-step; the second call is refused unless the borrower spoke since and did not say no | `gates.py`, `live/tools.py` |
+
+Conversations are ADK sessions stored in Firestore (`assist_sessions`, TTL 7 days), so a restart
+or a second instance continues the same conversation. The RBI corpus data store is also connected
+to the Gemini Enterprise app, so counsellors can search it natively.
+
+**Evals.** `python -m evals.run_case_assist --repeat 2` runs 12 scripted multi-turn scenarios
+against real Gemini (triage order, two-turn approval, refusing to send in one breath, blanks,
+unverified and unrostered users, prompt injection, rule lookup with sources, Ombudsman timing) and
+scores them in code. Sending is disabled during evals.
 
 ```bash
-bash deploy/deploy_assist.sh                         # private service + agent card
-APP_ID=<gemini-enterprise-app-id> bash deploy/register_agent.sh   # agents.create (A2A)
-APP_ID=<gemini-enterprise-app-id> bash deploy/ge_info.sh          # web-app link + agents
+bash deploy/deploy_assist.sh                                       # private service + agent card
+APP_ID=<app-id> bash deploy/register_agent.sh                      # agents.create (A2A)
+CLIENT_ID=<oauth-client-id> APP_ID=<app-id> bash deploy/setup_ge_oauth.sh   # user identity
 ```
 
 ## Google services used
 
 Gemini Live API (native audio), Agent Development Kit (ADK), Gemini Flash, Gemini Enterprise
-(custom A2A agent), Vertex AI / Gemini Enterprise Agent Platform, Vertex AI Search, BigQuery,
+(custom A2A agent with OAuth, connected data store), Vertex AI / Gemini Enterprise Agent Platform, Vertex AI Search, BigQuery,
 Looker Studio, Sensitive Data Protection, Cloud Text-to-Speech, Cloud Monitoring,
 Cloud Run, Cloud Build, Artifact Registry, Firestore, Secret Manager, Cloud Logging,
 Cloud Billing budgets, and Google Apps Script (Docs, Calendar, Drive and Gmail via MailApp).
