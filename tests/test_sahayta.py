@@ -20,7 +20,7 @@ from backend.adapters.docparser import MockDocumentParser
 from backend.cases import CaseStatus, MemoryCaseStore, new_case, set_case_store
 from backend.config import Settings
 from backend.live import tools
-from backend.live.session import LiveRelay, build_config
+from backend.live.session import LiveRelay, build_agent, build_run_config
 from backend.live.tools import ToolContext, dispatch, next_callback_slot
 from backend.pipeline import merge_document
 from backend.schemas import Language
@@ -305,83 +305,74 @@ class FakeWS:
         return json.dumps(await self.incoming.get())
 
 
-class FakeSession:
-    """Plays one scripted turn: a tool call, then speech, then an interruption."""
+def _fake_adk_run_live(seen: dict):
+    """Stands in for ADK's Runner.run_live: reads the queue, runs a tool, yields Events."""
 
-    def __init__(self):
-        self.realtime = []
-        self.tool_responses = []
-        self.turns = 0
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *a):
-        return False
-
-    async def send_client_content(self, **kw):
-        self.greeted = True
-
-    async def send_realtime_input(self, **kw):
-        self.realtime.append(kw)
-
-    async def send_tool_response(self, function_responses):
-        self.tool_responses.extend(function_responses)
-
-    def receive(self):
+    async def run_live(agent, run_config, queue):
+        from google.adk.events import Event
         from google.genai import types
 
-        self.turns += 1
-        turn = self.turns
-
-        async def gen():
-            if turn == 1:
-                yield types.LiveServerMessage(
-                    tool_call=types.LiveServerToolCall(
-                        function_calls=[
-                            types.FunctionCall(id="1", name="get_document_findings", args={})
-                        ]
+        seen["agent"] = agent
+        seen["run_config"] = run_config
+        # Greeting, then the browser's audio and the document cue arrive on the queue.
+        seen["requests"] = [await asyncio.wait_for(queue.get(), 2) for _ in range(3)]
+        tools = {t.__name__: t for t in agent.tools}
+        yield Event(
+            author=agent.name,
+            content=types.Content(
+                role="model",
+                parts=[
+                    types.Part(
+                        function_call=types.FunctionCall(name="get_document_findings", args={})
                     )
-                )
-                yield types.LiveServerMessage(
-                    server_content=types.LiveServerContent(
-                        input_transcription=types.Transcription(text="EMI खूप जास्त आहे"),
-                        model_turn=types.Content(
-                            parts=[
-                                types.Part(
-                                    inline_data=types.Blob(
-                                        data=b"\x00\x01" * 10, mime_type="audio/pcm"
-                                    )
-                                )
-                            ]
-                        ),
-                        output_transcription=types.Transcription(text="तुम्ही 28.94% भरत आहात"),
-                    )
-                )
-                yield types.LiveServerMessage(
-                    server_content=types.LiveServerContent(interrupted=True)
-                )
-                yield types.LiveServerMessage(
-                    server_content=types.LiveServerContent(turn_complete=True)
-                )
-            else:
-                await asyncio.sleep(3600)
-                yield  # pragma: no cover
+                ],
+            ),
+        )
+        seen["tool_result"] = await tools["get_document_findings"]()  # ADK would run it here
+        yield Event(
+            author=agent.name,
+            input_transcription=types.Transcription(text="EMI खूप जास्त आहे", finished=True),
+        )
+        yield Event(
+            author=agent.name,
+            content=types.Content(
+                role="model",
+                parts=[
+                    types.Part(inline_data=types.Blob(data=b"\x00\x01" * 10, mime_type="audio/pcm"))
+                ],
+            ),
+        )
+        yield Event(
+            author=agent.name,
+            output_transcription=types.Transcription(text="तुम्ही 28.94%", finished=False),
+            partial=True,
+        )
+        yield Event(
+            author=agent.name,
+            output_transcription=types.Transcription(text="तुम्ही 28.94% भरत आहात", finished=True),
+        )
+        yield Event(author=agent.name, interrupted=True)
+        yield Event(author=agent.name, turn_complete=True)
+        await asyncio.sleep(3600)
 
-        return gen()
+    return run_live
 
 
-async def test_relay_runs_tools_streams_audio_and_saves_transcript(store):
+async def test_adk_relay_runs_tools_streams_audio_and_saves_transcript(store):
     case = await _case_with_documents(store)
     pcm = base64.b64encode(b"\x00\x00" * 1600).decode()
     ws = FakeWS([{"type": "audio", "data": pcm}, {"type": "document_ready"}])
-    session = FakeSession()
+    seen: dict = {}
     ctx = _ctx(store, case)
     relay = LiveRelay(
-        ws, case, Settings(google_cloud_project="p"), ctx, connect=lambda cfg: session
+        ws,
+        case,
+        Settings(google_cloud_project="p", use_dlp=False),
+        ctx,
+        run_live=_fake_adk_run_live(seen),
     )
     task = asyncio.create_task(relay.run())
-    for _ in range(100):
+    for _ in range(200):
         await asyncio.sleep(0.01)
         if any(m["type"] == "turn_complete" for m in ws.sent):
             break
@@ -389,28 +380,124 @@ async def test_relay_runs_tools_streams_audio_and_saves_transcript(store):
     await asyncio.wait_for(task, 5)
 
     kinds = [m["type"] for m in ws.sent]
-    assert kinds[0] == "ready"
-    for expected in ("tool", "case", "audio", "transcript", "interrupted", "turn_complete"):
+    assert kinds[0] == "ready" and ws.sent[0]["framework"] == "Google ADK"
+    for expected in (
+        "tool_start",
+        "tool",
+        "case",
+        "audio",
+        "transcript",
+        "transcript_final",
+        "interrupted",
+        "turn_complete",
+    ):
         assert expected in kinds, expected
-    assert session.tool_responses[0].name == "get_document_findings"
-    assert session.tool_responses[0].response["status"] == "ok"
-    assert any("audio" in r for r in session.realtime)
-    assert any("text" in r for r in session.realtime)  # the document cue
+    assert seen["tool_result"]["status"] == "ok"
+    # The greeting cue went first; the browser's audio was forwarded as a realtime blob.
+    assert seen["requests"][0].content is not None
+    assert any(r.blob is not None for r in seen["requests"])
     saved = await store.get(case.case_id)
-    roles = [t.role for t in saved.transcript]
-    assert roles == ["borrower", "agent"]
+    assert [t.role for t in saved.transcript] == ["borrower", "agent"]
+    assert saved.transcript[1].text == "तुम्ही 28.94% भरत आहात"  # the final, not the fragment
 
 
-def test_live_config_builds_with_and_without_optional_features():
+def test_adk_agent_and_run_config():
+    from google.adk.agents.run_config import StreamingMode
+
     s = Settings(google_cloud_project="p", live_voice="Aoede")
-    rich = build_config(s, Language.TAMIL)
-    assert rich.enable_affective_dialog is True and rich.proactivity.proactive_audio is True
-    assert "Tamil" in rich.system_instruction
-    plain = build_config(s, Language.TAMIL, rich=False)
-    assert plain.enable_affective_dialog is None and plain.proactivity is None
-    assert len(rich.tools[0].function_declarations) == len(tools.TOOL_SCHEMAS)
-    # Seen live: the model said it was "preparing" the letter without calling the tool.
-    assert "IN THAT SAME TURN" in rich.system_instruction
+    case = new_case(Language.TAMIL, s)
+    agent = build_agent(
+        s,
+        Language.TAMIL,
+        ToolContext(case_id=case.case_id, store=MemoryCaseStore(), workspace=Workspace(s)),
+    )
+    assert "Tamil" in agent.instruction and "IN THAT SAME TURN" in agent.instruction
+    assert {t.__name__ for t in agent.tools} == set(tools.HANDLERS)
+    rich = build_run_config(s)
+    assert rich.streaming_mode == StreamingMode.BIDI and rich.enable_affective_dialog is True
+    assert rich.proactivity.proactive_audio is True
+    plain = build_run_config(s, rich=False)
+    assert not plain.enable_affective_dialog and plain.proactivity is None
+
+
+async def test_verify_lender_without_bigquery_says_so(store):
+    case = new_case(Language.HINDI, Settings())
+    await store.put(case)
+    out = await dispatch(_ctx(store, case), "verify_lender", {"lender_name": "Sahyadri Finserv"})
+    assert out["status"] == "unavailable"
+
+
+async def test_verify_lender_queries_bigquery(store, monkeypatch):
+    from backend import gcp
+    from backend.config import get_settings
+
+    captured = {}
+
+    async def fake_query(sql, params, settings=None):
+        captured["sql"], captured["params"] = sql, params
+        return (
+            []
+            if params[0]["parameterValue"]["value"] == "sahyadri"
+            else [{"name": "Bajaj Finance Limited"}]
+        )
+
+    monkeypatch.setattr(get_settings(), "google_cloud_project", "p")
+    monkeypatch.setattr(get_settings(), "bq_dataset", "hrin_sahayta")
+    monkeypatch.setattr(gcp, "bq_query", fake_query)
+    case = new_case(Language.HINDI, Settings())
+    await store.put(case)
+    miss = await dispatch(
+        _ctx(store, case), "verify_lender", {"lender_name": "Sahyadri Finserv Pvt. Ltd."}
+    )
+    assert miss["status"] == "not_found" and "rbi.org.in" in miss["instruction"]
+    assert "@core" in captured["sql"]  # parameterised, never string-built
+    hit = await dispatch(_ctx(store, case), "verify_lender", {"lender_name": "Bajaj Finance Ltd"})
+    assert hit["status"] == "found"
+
+
+def test_normalise_lender():
+    assert tools.normalise_lender("Sahyadri Finserv Pvt. Ltd.") == "sahyadri"
+    assert tools.normalise_lender("Bajaj Finance Limited") == "bajaj"
+    assert tools.normalise_lender("Muthoot Finance") == "muthoot"
+
+
+def test_vertex_retriever_keeps_gates_and_falls_back():
+    from backend.analysis.corpus_store import load_chunks
+    from backend.analysis.retriever import VertexSearchRetriever
+
+    chunks = load_chunks()
+    first = chunks[0].chunk_id
+    r = VertexSearchRetriever(chunks, search_ids=lambda q, k: [first, "not-a-chunk"])
+    hits = r.search("recovery agent calling hours", 4)
+    assert [h.chunk.chunk_id for h in hits] == [first] and r.last_engine == "vertex-ai-search"
+
+    def down(q, k):
+        raise RuntimeError("503")
+
+    r2 = VertexSearchRetriever(chunks, search_ids=down)
+    assert r2.search("recovery agent calling hours", 4) and r2.last_engine == "bm25-fallback"
+
+
+async def test_dlp_falls_back_to_regex_without_google():
+    from backend.gcp import redact_texts
+
+    out, engine = await redact_texts(["call me on 9876543210"], Settings())
+    assert engine == "regex" and "9876543210" not in out[0]
+
+
+def test_insight_row_is_anonymous():
+    from backend.insights import event_row
+
+    case = new_case(Language.MARATHI, Settings())
+    case.borrower_name = "Ramesh Kumbhar"
+    row = event_row(case, "handoff")
+    assert case.case_id not in json.dumps(row) and "Ramesh" not in json.dumps(row)
+    assert row["language"] == "mr" and len(row["case_hash"]) == 16
+
+
+def test_voice_note_needs_findings(client):
+    cid = client.post("/api/cases", data={"language": "hi"}).json()["case_id"]
+    assert client.get(f"/api/cases/{cid}/voice-note").status_code == 409
 
 
 def test_no_third_party_ai_providers_in_code():

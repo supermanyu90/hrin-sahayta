@@ -103,12 +103,12 @@ class Case(BaseModel):
     def log(self, kind: str, detail: str = "") -> None:
         self.events.append(CaseEvent(kind=kind, detail=redact(detail)))
 
-    def add_transcript(self, role: str, text: str) -> None:
+    def add_transcript(self, role: str, text: str, merge: bool = True) -> None:
         text = redact(text.strip())
         if not text:
             return
-        # Live transcription arrives in fragments; join consecutive ones.
-        if self.transcript and self.transcript[-1].role == role:
+        # Live transcription can arrive in fragments; join consecutive ones.
+        if merge and self.transcript and self.transcript[-1].role == role:
             last = self.transcript[-1]
             joiner = "" if last.text.endswith(" ") or text.startswith(" ") else " "
             last.text = (last.text + joiner + text).strip()

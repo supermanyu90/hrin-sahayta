@@ -71,6 +71,15 @@ class Settings(BaseSettings):
     #: The borrower app's public URL, for links Case Assist hands counsellors.
     public_app_url: str | None = None
 
+    # --- Sensitive Data Protection, BigQuery, Vertex AI Search, TTS ----------
+    use_dlp: bool = True
+    dlp_location: str = "global"
+    #: BigQuery dataset for the NBFC register and anonymised insights. Unset = off.
+    bq_dataset: str | None = None
+    bq_location: str = "asia-south1"
+    #: Vertex AI Search data store holding the legal corpus. Unset = local BM25 only.
+    vertex_search_datastore: str | None = None
+
     # --- Retrieval (unchanged from Hrin Vidhi) -------------------------------
     rag_min_score: float = 0.18
     rag_min_coverage: float = 0.34
@@ -94,6 +103,14 @@ class Settings(BaseSettings):
     @property
     def has_workspace(self) -> bool:
         return bool(self.apps_script_url and self.apps_script_secret)
+
+    @property
+    def use_bigquery(self) -> bool:
+        return self.has_google and bool(self.bq_dataset)
+
+    @property
+    def use_vertex_search(self) -> bool:
+        return self.has_google and bool(self.vertex_search_datastore)
 
     @property
     def use_firestore(self) -> bool:

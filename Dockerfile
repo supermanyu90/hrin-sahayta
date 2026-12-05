@@ -6,6 +6,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend ./backend
 COPY frontend ./frontend
 COPY fixtures ./fixtures
+COPY data ./data
 RUN useradd --uid 10001 --no-create-home app
 USER app
 # One worker: each borrower's WebSocket holds a Live session in this process.

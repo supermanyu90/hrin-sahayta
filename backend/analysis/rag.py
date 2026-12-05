@@ -16,6 +16,7 @@ just less fluent.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from backend.adapters.base import LLM, AdapterError
@@ -123,7 +124,8 @@ async def answer_question(
         return _answer_vernacular(question, language)
 
     retriever = get_retriever()
-    hits = retriever.search(question, settings.rag_top_k)
+    # The managed retriever makes a network call; keep it off the event loop.
+    hits = await asyncio.to_thread(retriever.search, question, settings.rag_top_k)
 
     # Two independent gates, and both must pass. Score alone is not enough:
     # a single rare term ("night") can score well against a chunk that does

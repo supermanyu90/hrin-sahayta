@@ -316,6 +316,53 @@ def _embedding_retriever_if_cached(
     return retriever
 
 
+class VertexSearchRetriever:
+    """Vertex AI Search picks the chunks; the local index scores them.
+
+    The managed search decides *which* legal summaries are relevant. Each hit
+    is then given the BM25 score and term coverage the local index assigns to
+    it, so `rag.answer_question` applies exactly the same gates as before and
+    still refuses an off-topic question, whichever engine retrieved. If the
+    service is unreachable, the local BM25 ranking answers instead.
+    """
+
+    name = "vertex-ai-search"
+
+    def __init__(self, chunks: tuple[CorpusChunk, ...], search_ids=None) -> None:
+        self.chunks = chunks
+        self._bm25 = BM25Retriever(chunks)
+        self._by_id = {c.chunk_id: c for c in chunks}
+        if search_ids is None:
+            from backend.gcp import vertex_search_ids
+
+            search_ids = vertex_search_ids
+        self._search_ids = search_ids
+        self.last_engine = "vertex-ai-search"
+
+    def search(self, query: str, top_k: int) -> list[Retrieved]:
+        local = {r.chunk.chunk_id: r for r in self._bm25.search(query, len(self.chunks) or 1)}
+        try:
+            ids = self._search_ids(query, top_k)
+            self.last_engine = "vertex-ai-search"
+        except Exception as exc:  # noqa: BLE001 - search must never cost the borrower an answer
+            log.warning("Vertex AI Search unavailable (%s); using BM25", exc)
+            self.last_engine = "bm25-fallback"
+            return self._bm25.search(query, top_k)
+        out = []
+        for cid in ids:
+            chunk = self._by_id.get(cid)
+            if chunk is None:
+                continue
+            scored = local.get(cid)
+            out.append(
+                Retrieved(chunk=chunk, score=scored.score if scored else 0.0, coverage=scored.coverage if scored else 0.0)
+            )
+        return out[:top_k]
+
+    def describe(self) -> str:
+        return f"vertex-ai-search ({len(self.chunks)} chunks, BM25-gated)"
+
+
 @lru_cache(maxsize=1)
 def get_retriever():
     """The process-wide retriever. Built once; never downloads at request time."""
@@ -326,6 +373,9 @@ def get_retriever():
             "Corpus is empty — retrieval will return nothing and every legal "
             "claim will be reported as unconfirmed"
         )
+    if settings.use_vertex_search:
+        log.info("Retriever: Vertex AI Search (%s)", settings.vertex_search_datastore)
+        return VertexSearchRetriever(chunks)
     embedding = _embedding_retriever_if_cached(chunks, settings.embedding_model)
     return embedding or BM25Retriever(chunks)
 

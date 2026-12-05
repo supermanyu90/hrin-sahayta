@@ -21,10 +21,11 @@ import hmac
 import logging
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from backend import insights
 from backend.adapters.base import AdapterError
 from backend.adapters.docparser import MockDocumentParser
 from backend.approvals import ApprovalError, approve_and_send
@@ -74,7 +75,12 @@ async def health() -> dict:
             "model": s.flash_model,
             "state": "live" if s.has_google else "fallback (fixtures)",
         },
+        "agent_framework": "Google ADK",
         "case_store": get_case_store().backend,
+        "retrieval": f"vertex-ai-search:{s.vertex_search_datastore}" if s.use_vertex_search else "bm25 (local)",
+        "bigquery": s.bq_dataset if s.use_bigquery else "off",
+        "redaction": "sensitive-data-protection + regex" if (s.has_google and s.use_dlp) else "regex",
+        "voice_note": "cloud-text-to-speech" if s.has_google else "off",
         "workspace": "apps_script"
         if s.has_workspace
         else "not configured (actions recorded, not performed)",
@@ -154,9 +160,44 @@ async def upload_document(
         c.log("document_parsed", f"{parsed.kind.value} via {parser_used}")
 
     updated = await get_case_store().update(case_id, mutate)
+    insights.record(updated, "document_parsed")
     view = case_view(updated)
     view["parser"] = parser_used
     return view
+
+
+@app.get("/api/cases/{case_id}/voice-note")
+async def voice_note(case_id: str) -> Response:
+    """The borrower's rights as an MP3, in their language (Cloud Text-to-Speech).
+
+    The script is assembled from the hand-written phrasebook sentences for the
+    rules that actually fired, never generated, plus the disclaimer.
+    """
+    case = await _load(case_id)
+    if case.compliance_report is None:
+        raise HTTPException(
+            status_code=409, detail="Send a photo of the loan paper or notice first."
+        )
+    if not get_settings().has_google:
+        raise HTTPException(status_code=503, detail="Text-to-Speech is not configured.")
+    from backend.explainer.script import build_script, disclaimer_for
+    from backend.gcp import GcpError, synthesize
+
+    script, _ = build_script(case.compliance_report, case.language, case.debt_analysis)
+    text = f"{script} {disclaimer_for(case.language)}"
+    try:
+        audio, voice = await synthesize(text, case.language.value)
+    except (GcpError, KeyError) as exc:
+        raise HTTPException(status_code=502, detail=f"Voice note unavailable: {exc}") from exc
+    return Response(
+        content=audio,
+        media_type="audio/mpeg",
+        headers={
+            "Content-Disposition": f'inline; filename="{case.ref}-rights.mp3"',
+            "X-Voice": voice,
+            "Cache-Control": "private, max-age=600",
+        },
+    )
 
 
 @app.websocket("/ws/live/{case_id}")
@@ -233,7 +274,9 @@ async def counsellor_approve(
     _check_passcode(x_passcode)
     case = await _load(case_id)
     try:
-        return await approve_and_send(get_case_store(), get_workspace(), case, req.approver, req.body)
+        return await approve_and_send(
+            get_case_store(), get_workspace(), case, req.approver, req.body
+        )
     except ApprovalError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 

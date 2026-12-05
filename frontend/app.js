@@ -72,6 +72,7 @@
     const sorted = [...latencies].sort((a, b) => a - b);
     const med = sorted[Math.floor(sorted.length / 2)];
     $("lat").textContent = `⚡ reply in ${(ms / 1000).toFixed(2)} s · median ${(med / 1000).toFixed(2)} s`;
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "latency", ms: Math.round(ms) }));
     $("lat").classList.remove("hidden");
   }
 
@@ -93,6 +94,7 @@
       for (const v of f.violations) fh += `<div class="finding"><b>${esc(v.title)}</b><div>${esc(v.what_happened)}</div><div class="src">▸ ${esc(v.sources.join("; "))}</div></div>`;
       for (const t of f.things_to_check) fh += `<div class="finding"><b>Check: ${esc(t.title)}</b><div>${esc(t.what_to_do)}</div><div class="src">▸ ${esc(t.sources.join("; "))}</div></div>`;
     }
+    if (c.voice_note_url) fh += `<div style="margin-top:10px"><audio controls preload="none" src="${c.voice_note_url}" style="width:100%"></audio><div class="disclaimer">🔊 Your rights as a voice note, in your language (Cloud Text-to-Speech)</div></div>`;
     $("findingsBox").innerHTML = fh;
     let ah = "";
     if (c.letter) {
@@ -117,7 +119,7 @@
     switch (m.type) {
       case "ready":
         $("st").textContent = "● Live";
-        $("model").textContent = `${m.model} · ${m.region}`;
+        $("model").textContent = `${m.model} · ${m.region}${m.framework ? " · " + m.framework : ""}`;
         break;
       case "audio":
         if (!agentSpeaking) { agentSpeaking = true; markLatency(); }
@@ -126,6 +128,11 @@
       case "transcript":
         if (m.role === "borrower") awaitingReply = true;
         bubble(m.role, m.text, true);
+        break;
+      case "transcript_final":
+        // ADK sends the complete utterance after the fragments: replace them.
+        if (lastRole === m.role && lastBubble) lastBubble.textContent = m.text;
+        else bubble(m.role, m.text, false);
         break;
       case "interrupted":
         stopPlayback();

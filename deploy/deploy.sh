@@ -24,7 +24,8 @@ echo "==> Project $PROJECT, region $REGION, account $ME"
 echo "==> Enabling APIs (first time takes ~1 min)"
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
   aiplatform.googleapis.com firestore.googleapis.com secretmanager.googleapis.com \
-  billingbudgets.googleapis.com --project "$PROJECT"
+  billingbudgets.googleapis.com bigquery.googleapis.com dlp.googleapis.com texttospeech.googleapis.com \
+  discoveryengine.googleapis.com logging.googleapis.com monitoring.googleapis.com --project "$PROJECT"
 
 echo "==> Firestore (Native mode, $REGION)"
 if ! gcloud firestore databases describe --database="(default)" --project "$PROJECT" >/dev/null 2>&1; then
@@ -37,7 +38,9 @@ echo "==> Service account"
 gcloud iam service-accounts describe "$SA" --project "$PROJECT" >/dev/null 2>&1 || \
   gcloud iam service-accounts create "$SA_NAME" --display-name="Hrin Sahayta Cloud Run" --project "$PROJECT"
 # A new service account takes a few seconds to become visible to IAM; retry.
-for ROLE in roles/aiplatform.user roles/datastore.user roles/logging.logWriter roles/secretmanager.secretAccessor; do
+for ROLE in roles/aiplatform.user roles/datastore.user roles/logging.logWriter roles/secretmanager.secretAccessor \
+            roles/bigquery.dataEditor roles/bigquery.jobUser roles/dlp.user roles/discoveryengine.viewer \
+            roles/serviceusage.serviceUsageConsumer; do
   for TRY in 1 2 3 4 5 6; do
     if gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role="$ROLE" \
          --condition=None --quiet >/dev/null 2>&1; then break; fi
@@ -76,6 +79,10 @@ if [ -n "$BILLING" ] && ! gcloud billing budgets list --billing-account="$BILLIN
     >/dev/null && echo "   budget created" || echo "   (could not create budget — set one in Billing > Budgets)"
 fi
 
+echo "==> BigQuery, Vertex AI Search, latency metric"
+pip install --quiet --user google-auth requests >/dev/null 2>&1 || true
+python3 deploy/setup_extras.py "$PROJECT" || echo "   (extras setup reported problems above; the app still runs without them)"
+
 echo "==> Checking which Gemini models this project can use"
 pip install --quiet --user "google-genai>=3.7" >/dev/null 2>&1 || true
 if [ -z "${LIVE_MODEL:-}" ] || [ -z "${FLASH_MODEL:-}" ]; then
@@ -85,7 +92,7 @@ fi
 echo "   live:  $LIVE_MODEL @ $LIVE_LOCATION"
 echo "   flash: $FLASH_MODEL @ $FLASH_LOCATION"
 
-ENV="GOOGLE_CLOUD_PROJECT=$PROJECT,LIVE_MODEL=$LIVE_MODEL,LIVE_LOCATION=$LIVE_LOCATION,FLASH_MODEL=$FLASH_MODEL,FLASH_LOCATION=$FLASH_LOCATION,CASE_STORE=firestore,LENDER_DEMO_EMAIL=$LENDER_DEMO_EMAIL,COUNSELLOR_EMAIL=$COUNSELLOR_EMAIL"
+ENV="GOOGLE_CLOUD_PROJECT=$PROJECT,LIVE_MODEL=$LIVE_MODEL,LIVE_LOCATION=$LIVE_LOCATION,FLASH_MODEL=$FLASH_MODEL,FLASH_LOCATION=$FLASH_LOCATION,CASE_STORE=firestore,BQ_DATASET=hrin_sahayta,VERTEX_SEARCH_DATASTORE=hs-legal-corpus,USE_DLP=true,LENDER_DEMO_EMAIL=$LENDER_DEMO_EMAIL,COUNSELLOR_EMAIL=$COUNSELLOR_EMAIL"
 [ -n "${APPS_SCRIPT_URL:-}" ] && ENV="$ENV,APPS_SCRIPT_URL=$APPS_SCRIPT_URL"
 
 echo "==> Deploying to Cloud Run (builds the container with Cloud Build, ~3-4 min)"

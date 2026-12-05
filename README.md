@@ -40,13 +40,17 @@ photo ── POST /document ──────▶  Gemini Flash (vision → type
 Counsellor console ── passcode ─▶ review · edit · approve ─────────────────▶ email with PDF letter
 ```
 
+**The voice agent** is built on Google's **Agent Development Kit (ADK)**: an ADK `Agent` with seven
+function tools, run in bidirectional streaming mode against Gemini Live (`backend/live/session.py`).
+
 **The voice agent's tools** (`backend/live/tools.py`):
 
 | Tool | What it does |
 |---|---|
 | `get_document_findings` | Returns the true cost and every rule broken, each with its source, plus hand-written sentences in the borrower's language |
 | `calculate_true_cost` | Runs the same finance engine on loan numbers the borrower says out loud |
-| `search_rights` | Grounded answers from the legal corpus. It declines anything the corpus does not cover |
+| `search_rights` | Grounded answers from the legal corpus, retrieved by **Vertex AI Search** and gated by the same citation checks. It declines anything the corpus does not cover |
+| `verify_lender` | Checks the lender against an NBFC register table in **BigQuery** (a labelled sample; it tells the borrower to confirm on rbi.org.in) |
 | `raise_grievance` | Drafts the letter as a Google Doc. It needs the borrower's spoken yes, and it only drafts |
 | `book_callback` | Books the next weekday slot in Google Calendar (IST) |
 | `handoff_to_human` | Hands the case to a person and emails the counsellor. Crisis cases also get the Tele-MANAS helpline (14416) |
@@ -58,6 +62,17 @@ Counsellor console ── passcode ─▶ review · edit · approve ────
 - Every action reports `performed: false` when it was recorded but not carried out, and the agent is told not to claim otherwise.
 - A person approves before anything is sent.
 - Photos and audio are never stored, and cases expire automatically via a Firestore time-to-live (TTL) policy.
+- Transcripts pass through **Sensitive Data Protection** (Aadhaar, PAN, phone, email, card and
+  account numbers, addresses) before they are saved, with a local regex redaction as the floor.
+
+**Around the agent:**
+
+- **Voice note:** a rights voice note in the borrower's language from **Cloud Text-to-Speech**
+  (`/api/cases/{id}/voice-note`). It is spoken from the hand-written phrasebook, never generated.
+- **Insights:** anonymised case events (rules fired, money figures, hand-off urgency; no names or ids)
+  stream to **BigQuery** for a **Looker Studio** dashboard.
+- **Latency:** each turn's reply latency is logged and becomes a **Cloud Monitoring**
+  distribution (p50/p95) through the log-based metric `turn_latency_ms`.
 
 ## Case Assist in Gemini Enterprise
 
@@ -84,8 +99,9 @@ APP_ID=<gemini-enterprise-app-id> bash deploy/ge_info.sh          # web-app link
 
 ## Google services used
 
-Gemini Live API (native audio), Gemini Flash, Gemini Enterprise (custom A2A agent),
-Vertex AI / Gemini Enterprise Agent Platform,
+Gemini Live API (native audio), Agent Development Kit (ADK), Gemini Flash, Gemini Enterprise
+(custom A2A agent), Vertex AI / Gemini Enterprise Agent Platform, Vertex AI Search, BigQuery,
+Looker Studio, Sensitive Data Protection, Cloud Text-to-Speech, Cloud Monitoring,
 Cloud Run, Cloud Build, Artifact Registry, Firestore, Secret Manager, Cloud Logging,
 Cloud Billing budgets, and Google Apps Script (Docs, Calendar, Drive and Gmail via MailApp).
 

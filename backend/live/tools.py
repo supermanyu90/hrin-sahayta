@@ -17,13 +17,16 @@ returns a small JSON object the model reads aloud from. Three rules hold:
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
+from backend import insights
 from backend.analysis.rag import answer_question
 from backend.cases import Callback, Case, CaseStatus, CaseStore, Handoff
+from backend.config import get_settings
 from backend.explainer.script import build_script, disclaimer_for
 from backend.finance import analyse_debt
 from backend.grievance.drafter import draft_grievance
@@ -215,6 +218,60 @@ async def search_rights(ctx: ToolContext, question: str) -> dict[str, Any]:
     }
 
 
+_SUFFIXES = re.compile(
+    r"\b(private|pvt|limited|ltd|llp|india|co|company|the|finance|finserv|financial|services|fincorp|capital)\b"
+)
+
+
+def normalise_lender(name: str) -> str:
+    """Lower-case, punctuation and corporate suffixes removed: 'Sahyadri Finserv Pvt. Ltd.' -> 'sahyadri'."""
+    s = re.sub(r"[^a-z0-9 ]+", " ", name.lower())
+    core = _SUFFIXES.sub(" ", s)
+    core = " ".join(core.split())
+    return core or " ".join(s.split())
+
+
+async def verify_lender(ctx: ToolContext, lender_name: str) -> dict[str, Any]:
+    settings = get_settings()
+    if not lender_name.strip():
+        return {"error": "No lender name given."}
+    if not settings.use_bigquery:
+        return {
+            "status": "unavailable",
+            "instruction": "The register is not connected. Ask the borrower to check the lender on rbi.org.in.",
+        }
+    from backend.gcp import bq_query
+
+    core = normalise_lender(lender_name)
+    sql = (
+        "SELECT name, cor_number, category, status, source, as_of "
+        f"FROM `{settings.google_cloud_project}.{settings.bq_dataset}.nbfc_register` "
+        "WHERE STRPOS(norm_name, @core) > 0 LIMIT 5"
+    )
+    rows = await bq_query(
+        sql,
+        [{"name": "core", "parameterType": {"type": "STRING"}, "parameterValue": {"value": core}}],
+    )
+
+    def mutate(c: Case) -> None:
+        c.log("verify_lender", f"{lender_name}: {'found' if rows else 'not found'}")
+
+    await ctx.store.update(ctx.case_id, mutate)
+    source = (
+        "a copy of RBI's list of registered NBFCs held in BigQuery (sample; confirm on rbi.org.in)"
+    )
+    if rows:
+        return {"status": "found", "matches": rows, "source": source}
+    return {
+        "status": "not_found",
+        "source": source,
+        "instruction": (
+            "Say the lender was not found in this copy of the RBI register. That is a warning sign, "
+            "not proof: ask them to check rbi.org.in before paying anything more. It can go in the complaint."
+        ),
+    }
+
+
 async def raise_grievance(
     ctx: ToolContext, borrower_confirmed: bool, borrower_name: str | None = None
 ) -> dict[str, Any]:
@@ -268,7 +325,7 @@ async def raise_grievance(
             c.status = CaseStatus.AWAITING_APPROVAL
         c.log("grievance_drafted", f"doc={'yes' if doc_url else 'no'}")
 
-    await ctx.store.update(ctx.case_id, mutate)
+    insights.record(await ctx.store.update(ctx.case_id, mutate), "grievance_drafted")
     return {
         "status": "drafted",
         "case_reference": case.ref,
@@ -301,7 +358,7 @@ async def book_callback(
         c.callback = Callback(start=start, note=note, event_id=event_id, performed=performed)
         c.log("callback_booked", start.isoformat())
 
-    await ctx.store.update(ctx.case_id, mutate)
+    insights.record(await ctx.store.update(ctx.case_id, mutate), "callback_booked")
     return {
         "status": "booked" if performed else "recorded",
         "when_ist": start.strftime("%A %d %B, %I:%M %p"),
@@ -329,7 +386,7 @@ async def handoff_to_human(
         c.status = CaseStatus.HANDED_OFF
         c.log("handoff", f"{urgency}: {reason}")
 
-    await ctx.store.update(ctx.case_id, mutate)
+    insights.record(await ctx.store.update(ctx.case_id, mutate), "handoff")
     out: dict[str, Any] = {
         "status": "handed_off",
         "counsellor_notified": notified,
@@ -393,6 +450,15 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "verify_lender",
+        "description": "Check whether a lender appears in the RBI register of NBFCs (BigQuery).",
+        "parameters_json_schema": {
+            "type": "object",
+            "properties": {"lender_name": {"type": "string"}},
+            "required": ["lender_name"],
+        },
+    },
+    {
         "name": "raise_grievance",
         "description": (
             "Draft the formal complaint to the lender's Nodal Officer (with the RBI Ombudsman route) "
@@ -443,6 +509,7 @@ HANDLERS: dict[str, Callable[..., Awaitable[dict[str, Any]]]] = {
     "get_document_findings": get_document_findings,
     "calculate_true_cost": calculate_true_cost,
     "search_rights": search_rights,
+    "verify_lender": verify_lender,
     "raise_grievance": raise_grievance,
     "book_callback": book_callback,
     "handoff_to_human": handoff_to_human,
@@ -453,6 +520,7 @@ LABELS = {
     "get_document_findings": "Reading your documents",
     "calculate_true_cost": "Working out the true cost",
     "search_rights": "Checking the RBI rules",
+    "verify_lender": "Checking the RBI register",
     "raise_grievance": "Drafting your complaint",
     "book_callback": "Booking a paralegal callback",
     "handoff_to_human": "Bringing in a person",

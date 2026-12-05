@@ -58,5 +58,7 @@ async def approve_and_send(
             c.letter = c.letter.model_copy(update={"body_english": final_body})
         c.log("approved", f"by {approver.strip()}; sent={performed}")
 
-    await store.update(case.case_id, mutate)
+    from backend import insights
+
+    insights.record(await store.update(case.case_id, mutate), "letter_approved")
     return {"sent": performed, "to": get_settings().lender_demo_email, "detail": res}

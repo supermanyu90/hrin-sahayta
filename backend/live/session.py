@@ -1,11 +1,13 @@
-"""Relay between the borrower's browser and a Gemini Live session.
+"""The borrower-facing voice agent: an ADK agent streaming to Gemini Live.
 
-Browser  --(WebSocket: 16 kHz PCM, JSON)-->  Cloud Run  --(Live API)-->  Gemini
-Browser  <--(24 kHz PCM, transcripts, events)--  Cloud Run  <--          Gemini
+Browser  --(WebSocket: 16 kHz PCM, JSON)-->  Cloud Run  --(ADK run_live)-->  Gemini Live
+Browser  <--(24 kHz PCM, transcripts, events)--  Cloud Run  <--               (asia-south1)
 
-The server holds the Live connection (the browser never sees a credential),
-runs the tools the model calls, and forwards everything the interface needs:
-audio, both transcripts, interruptions, tool activity and token usage.
+Built on Google's Agent Development Kit (ADK): an `Agent` with six function
+tools, run by a `Runner` in bidirectional streaming mode, fed through a
+`LiveRequestQueue`. ADK owns the Live connection and executes the tools; this
+module bridges it to the browser's WebSocket and forwards what the interface
+needs: audio, both transcripts, interruptions, tool activity and token usage.
 
 Messages from the browser (JSON):
   {"type": "audio", "data": <base64 PCM16 mono 16 kHz>}
@@ -33,7 +35,7 @@ from typing import Any
 
 from backend.cases import Case
 from backend.config import Settings
-from backend.live.tools import LABELS, TOOL_SCHEMAS, ToolContext, dispatch
+from backend.live.tools import LABELS, ToolContext, dispatch
 from backend.schemas import LANGUAGE_NAMES, Language
 
 log = logging.getLogger(__name__)
@@ -66,7 +68,8 @@ WHAT YOU DO
 3. Explain the TRUE cost (from the tool's numbers only) and which rules were broken, naming the
    source each time, e.g. "according to the RBI Fair Practices Code". Prefer the
    approved_sentences_in_borrower_language the tool returns.
-4. For any question about what a lender or agent may do, call search_rights. If it is not
+4. If the lender's name is known, call verify_lender to check it against the RBI register.
+   For any question about what a lender or agent may do, call search_rights. If it is not
    grounded, say you could not confirm it — never answer from general knowledge.
 5. Offer to draft a complaint to the lender's Nodal Officer. Read back in one sentence what it
    will say. The moment they say yes (हो, हाँ, ஆமா, అవును, yes...), call raise_grievance with
@@ -102,23 +105,117 @@ DOCUMENT_CUE = (
 )
 
 
-def build_config(settings: Settings, language: Language, *, rich: bool = True):
-    """The Live session configuration. `rich=False` drops optional features."""
+def adk_tools(ctx: ToolContext) -> list:
+    """The six tools as plain async functions; ADK builds their schemas.
+
+    Each is a thin wrapper over `dispatch`, so the guardrails, the error
+    handling and the on-screen activity feed are the ones the tests cover.
+    """
+
+    async def get_document_findings() -> dict:
+        """Read what the borrower's photographed loan paper or recovery notice shows: the true
+        cost of the loan and every rule broken, each with its source. Call after the borrower
+        uploads a photo, and whenever you need the facts of their case."""
+        return await dispatch(ctx, "get_document_findings", {})
+
+    async def calculate_true_cost(
+        principal: float,
+        quoted_rate_percent: float,
+        tenure_months: int,
+        rate_type: str = "unknown",
+        processing_fee: float = 0.0,
+        other_fees: float = 0.0,
+    ) -> dict:
+        """Work out the real interest rate when the borrower SAYS the loan numbers but has no
+        photo. Use the numbers exactly as spoken. rate_type is one of: flat, reducing, unknown.
+        Amounts are in rupees; quoted_rate_percent is per year."""
+        return await dispatch(
+            ctx,
+            "calculate_true_cost",
+            {
+                "principal": principal,
+                "quoted_rate_percent": quoted_rate_percent,
+                "tenure_months": tenure_months,
+                "rate_type": rate_type,
+                "processing_fee": processing_fee,
+                "other_fees": other_fees,
+            },
+        )
+
+    async def search_rights(question: str) -> dict:
+        """Look up the borrower's rights in the legal corpus (RBI Fair Practices Code, Digital
+        Lending Directions, Integrated Ombudsman Scheme, NI Act s.138, Consumer Protection Act).
+        Use for ANY question about what lenders or recovery agents may or may not do. Ask in
+        English."""
+        return await dispatch(ctx, "search_rights", {"question": question})
+
+    async def verify_lender(lender_name: str) -> dict:
+        """Check whether a lender appears in the register of RBI-registered NBFCs held in
+        BigQuery. Say what the result is and that the borrower should confirm on rbi.org.in."""
+        return await dispatch(ctx, "verify_lender", {"lender_name": lender_name})
+
+    async def raise_grievance(borrower_confirmed: bool, borrower_name: str = "") -> dict:
+        """Draft the formal complaint to the lender's Nodal Officer (with the RBI Ombudsman
+        route) as a Google Doc and open a case for paralegal approval. borrower_confirmed must
+        be true only after a clear spoken yes."""
+        return await dispatch(
+            ctx,
+            "raise_grievance",
+            {"borrower_confirmed": borrower_confirmed, "borrower_name": borrower_name or None},
+        )
+
+    async def book_callback(part_of_day: str = "morning", note: str = "") -> dict:
+        """Book a callback with a paralegal / financial literacy counsellor in Google Calendar.
+        part_of_day is one of: morning, afternoon, evening."""
+        return await dispatch(ctx, "book_callback", {"part_of_day": part_of_day, "note": note})
+
+    async def handoff_to_human(reason: str, urgency: str) -> dict:
+        """Bring in a person now. urgency is one of: routine, urgent, crisis. Use crisis for
+        distress or any hint of self-harm; also use for a genuine court summons, police or FIR,
+        amounts over 2 lakh rupees or several lenders, when you cannot confirm something twice,
+        or when the borrower asks for a person."""
+        return await dispatch(ctx, "handoff_to_human", {"reason": reason, "urgency": urgency})
+
+    return [
+        get_document_findings,
+        calculate_true_cost,
+        search_rights,
+        verify_lender,
+        raise_grievance,
+        book_callback,
+        handoff_to_human,
+    ]
+
+
+def build_agent(settings: Settings, language: Language, ctx: ToolContext, client=None):
+    """The ADK agent: Gemini Live model, Hrin Sahayta instructions, function tools."""
+    from google.adk.agents import Agent
+
+    model = settings.live_model
+    if client is not None:
+        # Our own Vertex client pins the region (asia-south1) and the timeouts.
+        from google.adk.models import Gemini
+
+        model = Gemini(model=settings.live_model, client=client)
+    return Agent(
+        name="hrin_sahayta",
+        description="Voice helper for borrowers harassed over small loans in India.",
+        model=model,
+        instruction=SYSTEM_PROMPT.format(
+            language_name=ENGLISH_NAMES[language], language_native=LANGUAGE_NAMES[language]
+        ),
+        tools=adk_tools(ctx),
+    )
+
+
+def build_run_config(settings: Settings, *, rich: bool = True):
+    """ADK RunConfig for bidirectional audio. `rich=False` drops optional features."""
+    from google.adk.agents.run_config import RunConfig, StreamingMode
     from google.genai import types
 
-    language_name = ENGLISH_NAMES[language]
     cfg: dict[str, Any] = dict(
+        streaming_mode=StreamingMode.BIDI,
         response_modalities=["AUDIO"],
-        system_instruction=SYSTEM_PROMPT.format(
-            language_name=language_name, language_native=LANGUAGE_NAMES[language]
-        ),
-        tools=[
-            types.Tool(
-                function_declarations=[
-                    types.FunctionDeclaration(**schema) for schema in TOOL_SCHEMAS
-                ]
-            )
-        ],
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         realtime_input_config=types.RealtimeInputConfig(
@@ -138,23 +235,28 @@ def build_config(settings: Settings, language: Language, *, rich: bool = True):
         cfg["enable_affective_dialog"] = True
     if rich and settings.live_proactive_audio:
         cfg["proactivity"] = types.ProactivityConfig(proactive_audio=True)
-    return types.LiveConnectConfig(**cfg)
+    return RunConfig(**cfg)
 
 
 class LiveRelay:
-    """One borrower, one Live session, one WebSocket."""
+    """One borrower, one ADK live run, one WebSocket."""
 
     def __init__(
-        self, websocket, case: Case, settings: Settings, ctx: ToolContext, connect=None
+        self, websocket, case: Case, settings: Settings, ctx: ToolContext, run_live=None
     ) -> None:
         self.ws = websocket
         self.case = case
         self.settings = settings
         self.ctx = ctx
-        self._connect = connect  # injectable for tests
+        self._run_live = (
+            run_live  # injectable for tests: (agent, run_config, queue) -> async iterator of Events
+        )
         self._pending_transcript: list[tuple[str, str]] = []
+        self._streamed: dict[str, bool] = {"borrower": False, "agent": False}
         self.usage = {"input_tokens": 0, "output_tokens": 0}
         self._connected = False
+        self._queue = None
+        self._bg: set[asyncio.Task] = set()
         ctx.on_event = self._on_tool_event
 
     async def send(self, payload: dict[str, Any]) -> None:
@@ -167,43 +269,52 @@ class LiveRelay:
         if case is not None:
             await self.send({"type": "case", "case": case_view(case)})
 
-    def _open(self, rich: bool):
-        if self._connect is not None:
-            return self._connect(build_config(self.settings, self.case.language, rich=rich))
+    def _events(self, rich: bool, queue):
+        agent_client = None
+        run_config = build_run_config(self.settings, rich=rich)
+        if self._run_live is not None:
+            agent = build_agent(self.settings, self.case.language, self.ctx)
+            return self._run_live(agent, run_config, queue)
+        from google.adk.runners import Runner
+        from google.adk.sessions import InMemorySessionService
+
         from backend.adapters.gemini import vertex_client
 
-        client = vertex_client(
+        agent_client = vertex_client(
             self.settings.google_cloud_project,
             self.settings.live_location,
             self.settings.provider_timeout_seconds,
         )
-        return client.aio.live.connect(
-            model=self.settings.live_model,
-            config=build_config(self.settings, self.case.language, rich=rich),
-        )
+        agent = build_agent(self.settings, self.case.language, self.ctx, client=agent_client)
+
+        async def gen():
+            sessions = InMemorySessionService()
+            runner = Runner(app_name="hrin_sahayta", agent=agent, session_service=sessions)
+            session = await sessions.create_session(
+                app_name="hrin_sahayta", user_id=self.case.case_id
+            )
+            async for event in runner.run_live(
+                user_id=self.case.case_id,
+                session_id=session.id,
+                live_request_queue=queue,
+                run_config=run_config,
+            ):
+                yield event
+
+        return gen()
 
     async def run(self) -> None:
+        from google.adk.agents import LiveRequestQueue
+
         rich = True
         for attempt in (1, 2):
+            self._queue = LiveRequestQueue()
             try:
-                async with self._open(rich) as session:
-                    await self.send(
-                        {
-                            "type": "ready",
-                            "model": self.settings.live_model,
-                            "region": self.settings.live_location,
-                            "features": {
-                                "affective_dialog": rich and self.settings.live_affective_dialog,
-                                "proactive_audio": rich and self.settings.live_proactive_audio,
-                            },
-                        }
-                    )
-                    self._connected = True
-                    await self._converse(session)
+                await self._converse(self._events(rich, self._queue), rich)
                 return
             except Exception as exc:
-                # Some optional features are not available on every model or
-                # region; retry once without them before giving up.
+                # Optional features are not on every model or region; retry once
+                # without them, but only if nothing has been said yet.
                 if attempt == 1 and rich and not self._connected:
                     log.warning(
                         "Live connect with optional features failed (%s); retrying plain", exc
@@ -213,20 +324,21 @@ class LiveRelay:
                 log.exception("Live session failed")
                 await self.send({"type": "error", "message": f"Live session failed: {exc}"})
                 return
+            finally:
+                self._queue.close()
 
-    async def _converse(self, session) -> None:
+    async def _converse(self, events, rich: bool) -> None:
         from google.genai import types
 
         language_name = ENGLISH_NAMES[self.case.language]
-        await session.send_client_content(
-            turns=types.Content(
+        self._queue.send_content(
+            types.Content(
                 role="user",
                 parts=[types.Part(text=GREETING_CUE.format(language_name=language_name))],
-            ),
-            turn_complete=True,
+            )
         )
-        up = asyncio.create_task(self._upstream(session))
-        down = asyncio.create_task(self._downstream(session))
+        up = asyncio.create_task(self._upstream())
+        down = asyncio.create_task(self._downstream(events, rich))
         done, pending = await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
             task.cancel()
@@ -234,9 +346,11 @@ class LiveRelay:
             exc = task.exception()
             if exc and not isinstance(exc, asyncio.CancelledError):
                 raise exc
+        if self._bg:
+            await asyncio.gather(*self._bg, return_exceptions=True)
         await self._flush_transcript()
 
-    async def _upstream(self, session) -> None:
+    async def _upstream(self) -> None:
         from google.genai import types
         from starlette.websockets import WebSocketDisconnect
 
@@ -248,91 +362,111 @@ class LiveRelay:
             msg = json.loads(raw)
             kind = msg.get("type")
             if kind == "audio":
-                await session.send_realtime_input(
-                    audio=types.Blob(
-                        data=base64.b64decode(msg["data"]), mime_type="audio/pcm;rate=16000"
-                    )
+                self._queue.send_realtime(
+                    types.Blob(data=base64.b64decode(msg["data"]), mime_type="audio/pcm;rate=16000")
                 )
             elif kind == "text" and msg.get("text", "").strip():
                 self._pending_transcript.append(("borrower", msg["text"]))
-                await session.send_realtime_input(text=msg["text"])
+                self._queue.send_content(
+                    types.Content(role="user", parts=[types.Part(text=msg["text"])])
+                )
             elif kind == "document_ready":
-                await session.send_realtime_input(text=DOCUMENT_CUE)
+                self._queue.send_content(
+                    types.Content(role="user", parts=[types.Part(text=DOCUMENT_CUE)])
+                )
+            elif (
+                kind == "latency"
+                and isinstance(msg.get("ms"), (int, float))
+                and 0 < msg["ms"] < 60000
+            ):
+                # A JSON line on stdout becomes a structured Cloud Logging entry;
+                # the log-based metric `hrin_sahayta/turn_latency_ms` turns it
+                # into a distribution (p50/p95) in Cloud Monitoring.
+                print(
+                    json.dumps(
+                        {
+                            "severity": "INFO",
+                            "message": "turn latency",
+                            "metric": "turn_latency_ms",
+                            "value": round(float(msg["ms"]), 1),
+                            "language": self.case.language.value,
+                        }
+                    ),
+                    flush=True,
+                )
             elif kind == "end":
                 return
 
-    async def _downstream(self, session) -> None:
-        from google.genai import types
+    async def _transcript(self, role: str, tr) -> None:
+        if tr is None or not tr.text:
+            return
+        if tr.finished:
+            # The final, complete text for this utterance: keep it, and let the
+            # screen replace whatever fragments it showed.
+            self._pending_transcript.append((role, tr.text))
+            kind = "transcript_final" if self._streamed[role] else "transcript"
+            await self.send({"type": kind, "role": role, "text": tr.text})
+            self._streamed[role] = False
+        else:
+            self._streamed[role] = True
+            await self.send({"type": "transcript", "role": role, "text": tr.text})
 
-        while True:
-            async for msg in session.receive():
-                if msg.usage_metadata is not None:
-                    self.usage["input_tokens"] = (
-                        msg.usage_metadata.prompt_token_count or self.usage["input_tokens"]
-                    )
-                    self.usage["output_tokens"] += msg.usage_metadata.response_token_count or 0
-                    await self.send({"type": "usage", **self.usage})
-                if msg.tool_call is not None:
-                    responses = []
-                    for fc in msg.tool_call.function_calls or []:
+    async def _downstream(self, events, rich: bool) -> None:
+        async for event in events:
+            if not self._connected:
+                self._connected = True
+                await self.send(
+                    {
+                        "type": "ready",
+                        "model": self.settings.live_model,
+                        "region": self.settings.live_location,
+                        "framework": "Google ADK",
+                        "features": {
+                            "affective_dialog": rich and self.settings.live_affective_dialog,
+                            "proactive_audio": rich and self.settings.live_proactive_audio,
+                        },
+                    }
+                )
+            if event.usage_metadata is not None:
+                um = event.usage_metadata
+                self.usage["input_tokens"] = um.prompt_token_count or self.usage["input_tokens"]
+                self.usage["output_tokens"] += um.candidates_token_count or 0
+                await self.send({"type": "usage", **self.usage})
+            for fc in event.get_function_calls() or []:
+                await self.send(
+                    {"type": "tool_start", "name": fc.name, "label": LABELS.get(fc.name, fc.name)}
+                )
+            if event.content is not None and event.content.parts:
+                for part in event.content.parts:
+                    if part.inline_data is not None and part.inline_data.data:
                         await self.send(
                             {
-                                "type": "tool_start",
-                                "name": fc.name,
-                                "label": LABELS.get(fc.name, fc.name),
+                                "type": "audio",
+                                "data": base64.b64encode(part.inline_data.data).decode("ascii"),
                             }
                         )
-                        result = await dispatch(self.ctx, fc.name, dict(fc.args or {}))
-                        responses.append(
-                            types.FunctionResponse(id=fc.id, name=fc.name, response=result)
-                        )
-                    if responses:
-                        await session.send_tool_response(function_responses=responses)
-                    continue
-                if msg.go_away is not None:
-                    await self.send(
-                        {"type": "notice", "message": "The voice session will reconnect shortly."}
-                    )
-                sc = msg.server_content
-                if sc is None:
-                    continue
-                if sc.model_turn is not None:
-                    for part in sc.model_turn.parts or []:
-                        if part.inline_data is not None and part.inline_data.data:
-                            await self.send(
-                                {
-                                    "type": "audio",
-                                    "data": base64.b64encode(part.inline_data.data).decode("ascii"),
-                                }
-                            )
-                if sc.input_transcription is not None and sc.input_transcription.text:
-                    self._pending_transcript.append(("borrower", sc.input_transcription.text))
-                    await self.send(
-                        {
-                            "type": "transcript",
-                            "role": "borrower",
-                            "text": sc.input_transcription.text,
-                        }
-                    )
-                if sc.output_transcription is not None and sc.output_transcription.text:
-                    self._pending_transcript.append(("agent", sc.output_transcription.text))
-                    await self.send(
-                        {
-                            "type": "transcript",
-                            "role": "agent",
-                            "text": sc.output_transcription.text,
-                        }
-                    )
-                if sc.interrupted:
-                    await self.send({"type": "interrupted"})
-                if sc.turn_complete:
-                    await self.send({"type": "turn_complete"})
-                    await self._flush_transcript()
+            await self._transcript("borrower", event.input_transcription)
+            await self._transcript("agent", event.output_transcription)
+            if event.interrupted:
+                await self.send({"type": "interrupted"})
+            if event.turn_complete:
+                await self.send({"type": "turn_complete"})
+                # Saving (with DLP redaction) runs beside the conversation so it
+                # never delays the next reply's audio.
+                task = asyncio.create_task(self._flush_transcript())
+                self._bg.add(task)
+                task.add_done_callback(self._bg.discard)
 
     async def _flush_transcript(self) -> None:
         if not self._pending_transcript:
             return
         lines, self._pending_transcript = self._pending_transcript, []
+        from backend.gcp import redact_texts
+
+        # Sensitive Data Protection removes Aadhaar, PAN, phone, email, card and
+        # account numbers and addresses before anything reaches Firestore.
+        cleaned, _engine = await redact_texts([t for _, t in lines], self.settings)
+        lines = [(role, text) for (role, _), text in zip(lines, cleaned, strict=False)]
 
         def mutate(c: Case) -> None:
             for role, text in lines:
@@ -351,6 +485,9 @@ def case_view(case: Case) -> dict[str, Any]:
     return {
         "ref": case.ref,
         "status": case.status.value,
+        "voice_note_url": f"/api/cases/{case.case_id}/voice-note"
+        if case.compliance_report
+        else None,
         "money": debt_summary(case.debt_analysis),
         "findings": report_summary(case.compliance_report),
         "letter": (
