@@ -70,7 +70,11 @@ function tools, run in bidirectional streaming mode against Gemini Live (`backen
 - **Voice note:** a rights voice note in the borrower's language from **Cloud Text-to-Speech**
   (`/api/cases/{id}/voice-note`). It is spoken from the hand-written phrasebook, never generated.
 - **Insights:** anonymised case events (rules fired, money figures, hand-off urgency; no names or ids)
-  stream to **BigQuery** for a **Looker Studio** dashboard.
+  stream to **BigQuery** for a **Data Studio** (formerly Looker Studio) dashboard:
+  [Hrin Sahayta insights](https://datastudio.google.com/reporting/293b46cf-8830-4b9b-820c-cc43a849f70b)
+  (private to the owner; it reads BigQuery with the owner's credentials, so share it with care).
+- **Checks:** `bash deploy/check.sh` (read-only) reports BigQuery rows, Vertex AI Search fallbacks,
+  latency samples and prints the Data Studio link.
 - **Latency:** each turn's reply latency is logged and becomes a **Cloud Monitoring**
   distribution (p50/p95) through the log-based metric `turn_latency_ms`.
 
