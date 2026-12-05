@@ -191,7 +191,10 @@ async def synthesize(
 
 
 async def bq_query(
-    sql: str, params: list[dict[str, Any]], settings: Settings | None = None
+    sql: str,
+    params: list[dict[str, Any]],
+    settings: Settings | None = None,
+    max_results: int | None = None,
 ) -> list[dict[str, Any]]:
     settings = settings or get_settings()
     url = f"https://bigquery.googleapis.com/bigquery/v2/projects/{settings.google_cloud_project}/queries"
@@ -204,6 +207,7 @@ async def bq_query(
             "queryParameters": params,
             "location": settings.bq_location,
             "timeoutMs": 10000,
+            **({"maxResults": max_results} if max_results else {}),
         },
         settings,
     )

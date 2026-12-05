@@ -17,7 +17,6 @@ returns a small JSON object the model reads aloud from. Three rules hold:
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
@@ -221,17 +220,11 @@ async def search_rights(ctx: ToolContext, question: str) -> dict[str, Any]:
     }
 
 
-_SUFFIXES = re.compile(
-    r"\b(private|pvt|limited|ltd|llp|india|co|company|the|finance|finserv|financial|services|fincorp|capital)\b"
-)
-
-
 def normalise_lender(name: str) -> str:
-    """Lower-case, punctuation and corporate suffixes removed: 'Sahyadri Finserv Pvt. Ltd.' -> 'sahyadri'."""
-    s = re.sub(r"[^a-z0-9 ]+", " ", name.lower())
-    core = _SUFFIXES.sub(" ", s)
-    core = " ".join(core.split())
-    return core or " ".join(s.split())
+    """Kept for callers of the old name; see backend.registers.normalise."""
+    from backend.registers import normalise
+
+    return normalise(name)
 
 
 async def verify_lender(ctx: ToolContext, lender_name: str) -> dict[str, Any]:
@@ -243,36 +236,64 @@ async def verify_lender(ctx: ToolContext, lender_name: str) -> dict[str, Any]:
             "status": "unavailable",
             "instruction": "The register is not connected. Ask the borrower to check the lender on rbi.org.in.",
         }
-    from backend.gcp import bq_query
+    from backend.registers import get_registers, match
 
-    core = normalise_lender(lender_name)
-    sql = (
-        "SELECT name, cor_number, category, status, source, as_of "
-        f"FROM `{settings.google_cloud_project}.{settings.bq_dataset}.nbfc_register` "
-        "WHERE STRPOS(norm_name, @core) > 0 LIMIT 5"
+    try:
+        entries = await get_registers().ensure(settings)
+    except Exception as exc:  # noqa: BLE001 - a lookup failure must not end the call
+        log.warning("Lender register unavailable (%s)", exc.__class__.__name__)
+        return {
+            "status": "unavailable",
+            "instruction": "Say you could not check the RBI list just now; they can check rbi.org.in.",
+        }
+    found = match(entries, lender_name)
+    as_of = next((e.as_of for e in entries if e.kind == "nbfc" and e.as_of), None)
+    source = (
+        "RBI's published lists: NBFCs registered with RBI"
+        + (f" (as on {as_of})" if as_of else "")
+        + ", NBFCs whose registration RBI cancelled, and scheduled commercial banks"
     )
-    rows = await bq_query(
-        sql,
-        [{"name": "core", "parameterType": {"type": "STRING"}, "parameterValue": {"value": core}}],
+    best = found[0] if found else None
+    status = (
+        "not_found"
+        if best is None
+        else {"bank": "licensed_bank"}.get(best.kind)
+        or ("registration_cancelled" if best.status == "cancelled" else "registered_nbfc")
     )
 
     def mutate(c: Case) -> None:
-        c.log("verify_lender", f"{lender_name}: {'found' if rows else 'not found'}")
+        c.log("verify_lender", f"{lender_name}: {status}")
 
     await ctx.store.update(ctx.case_id, mutate)
-    source = (
-        "a copy of RBI's list of registered NBFCs held in BigQuery (sample; confirm on rbi.org.in)"
-    )
-    if rows:
-        return {"status": "found", "matches": rows, "source": source}
-    return {
-        "status": "not_found",
+    out: dict[str, Any] = {
+        "status": status,
+        "matches": [e.view() for e in found],
         "source": source,
-        "instruction": (
-            "Say the lender was not found in this copy of the RBI register. That is a warning sign, "
-            "not proof: ask them to check rbi.org.in before paying anything more. It can go in the complaint."
-        ),
     }
+    if status == "licensed_bank":
+        out["instruction"] = (
+            f"Say {best.name} is a bank licensed and regulated by RBI ({best.category or 'scheduled commercial bank'}). "
+            "Do NOT suggest it is fake. RBI's fair practices and recovery-agent rules apply to banks too: "
+            "complain first to the bank's grievance officer, then the RBI Ombudsman after 30 days."
+        )
+    elif status == "registered_nbfc":
+        out["instruction"] = (
+            f"Say {best.name} appears in RBI's list of registered NBFCs. Being registered does not allow "
+            "harassment: RBI's recovery rules apply. If more than one match, read the closest and ask which one."
+        )
+    elif status == "registration_cancelled":
+        out["instruction"] = (
+            f"Say RBI's list shows {best.name}'s registration as CANCELLED. That is a serious warning sign "
+            "worth putting in the complaint and showing a paralegal. Do not tell them to stop paying; "
+            "offer a paralegal callback."
+        )
+    else:
+        out["instruction"] = (
+            "Say you could not find this exact name in RBI's lists. That is not proof of anything: apps and "
+            "brands often lend through a partner NBFC or bank with a different company name. Ask for the "
+            "lender's name exactly as printed on the loan paper or Key Fact Statement, and try again."
+        )
+    return out
 
 
 def _not_confirmed(reason: str) -> dict[str, Any]:

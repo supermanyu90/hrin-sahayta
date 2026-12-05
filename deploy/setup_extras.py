@@ -4,7 +4,7 @@
 
 Idempotent. Creates:
   * BigQuery dataset `hrin_sahayta` (asia-south1) with
-      - nbfc_register   (sample extract, loaded from data/nbfc_register_sample.jsonl)
+      - lender_register (RBI's lists of banks and registered/cancelled NBFCs; deploy/load_rbi_registers.py)
       - case_events     (anonymised insights the app streams in)
   * Vertex AI Search data store `hs-legal-corpus` with the 31 legal summaries
   * Cloud Logging metric `turn_latency_ms` (distribution) for Cloud Monitoring
@@ -69,12 +69,22 @@ r = sh(
     f"bq mk --table --time_partitioning_field=event_time {PROJECT}:{DATASET}.approval_audit {schema_audit}"
 )
 print("  approval_audit:", "created" if r.returncode == 0 else "exists")
-r = sh(
-    f"bq load --replace --source_format=NEWLINE_DELIMITED_JSON {PROJECT}:{DATASET}.nbfc_register "
-    f"{ROOT}/data/nbfc_register_sample.jsonl "
-    "name:STRING,norm_name:STRING,cor_number:STRING,category:STRING,status:STRING,source:STRING,as_of:DATE"
-)
-print("  nbfc_register:", "loaded" if r.returncode == 0 else r.stderr[-300:])
+print("==> RBI lender registers (banks, registered and cancelled NBFCs) from rbi.org.in")
+r = subprocess.run([sys.executable, str(ROOT / "deploy" / "load_rbi_registers.py"), PROJECT])
+if r.returncode != 0 and sh(f"bq show {PROJECT}:{DATASET}.lender_register").returncode != 0:
+    # First deploy and rbi.org.in unreachable: a labelled sample keeps the tool working.
+    sample = pathlib.Path("/tmp/hs_register_sample.jsonl")
+    with sample.open("w", encoding="utf-8") as out:
+        for line in (ROOT / "data" / "nbfc_register_sample.jsonl").read_text().splitlines():
+            row = json.loads(line)
+            row.update(kind="nbfc", status="registered (sample)", regional_office=None)
+            out.write(json.dumps(row) + "\n")
+    sh(
+        f"bq load --source_format=NEWLINE_DELIMITED_JSON {PROJECT}:{DATASET}.lender_register {sample} "
+        "name:STRING,norm_name:STRING,kind:STRING,status:STRING,category:STRING,cor_number:STRING,"
+        "regional_office:STRING,as_of:DATE,source:STRING"
+    )
+    print("  lender_register: loaded the labelled SAMPLE (rbi.org.in was unreachable)")
 
 # ---------------------------------------------------------------- Vertex AI Search
 print("==> Vertex AI Search")

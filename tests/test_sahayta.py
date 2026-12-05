@@ -480,32 +480,50 @@ async def test_verify_lender_without_bigquery_says_so(store):
     assert out["status"] == "unavailable"
 
 
-async def test_verify_lender_queries_bigquery(store, monkeypatch):
-    from backend import gcp
+async def test_verify_lender_banks_nbfcs_and_cancelled(store, monkeypatch):
+    from backend import gcp, registers
     from backend.config import get_settings
 
-    captured = {}
+    rows = [
+        {
+            "name": "HDFC Bank Limited",
+            "kind": "bank",
+            "status": "scheduled",
+            "category": "Domestic Private Sector Banks",
+        },
+        {
+            "name": "Bajaj Finance Limited",
+            "kind": "nbfc",
+            "status": "registered",
+            "cor_number": "B-13.00243",
+            "as_of": "2026-09-30",
+        },
+        {"name": "Quickrupee Credit Private Limited", "kind": "nbfc", "status": "cancelled"},
+    ]
+    calls = []
 
-    async def fake_query(sql, params, settings=None):
-        captured["sql"], captured["params"] = sql, params
-        return (
-            []
-            if params[0]["parameterValue"]["value"] == "sahyadri"
-            else [{"name": "Bajaj Finance Limited"}]
-        )
+    async def fake_query(sql, params, settings=None, max_results=None):
+        calls.append(sql)
+        return rows
 
     monkeypatch.setattr(get_settings(), "google_cloud_project", "p")
     monkeypatch.setattr(get_settings(), "bq_dataset", "hrin_sahayta")
     monkeypatch.setattr(gcp, "bq_query", fake_query)
+    monkeypatch.setattr(registers, "_REGISTERS", registers.Registers())
     case = new_case(Language.HINDI, Settings())
     await store.put(case)
-    miss = await dispatch(
-        _ctx(store, case), "verify_lender", {"lender_name": "Sahyadri Finserv Pvt. Ltd."}
-    )
-    assert miss["status"] == "not_found" and "rbi.org.in" in miss["instruction"]
-    assert "@core" in captured["sql"]  # parameterised, never string-built
-    hit = await dispatch(_ctx(store, case), "verify_lender", {"lender_name": "Bajaj Finance Ltd"})
-    assert hit["status"] == "found"
+    ctx = _ctx(store, case)
+
+    bank = await dispatch(ctx, "verify_lender", {"lender_name": "HDFC bank"})
+    assert bank["status"] == "licensed_bank" and "Do NOT suggest it is fake" in bank["instruction"]
+    nbfc = await dispatch(ctx, "verify_lender", {"lender_name": "Bajaj Finance Ltd"})
+    assert nbfc["status"] == "registered_nbfc" and nbfc["matches"][0]["cor_number"] == "B-13.00243"
+    assert "as on 2026-09-30" in nbfc["source"]
+    gone = await dispatch(ctx, "verify_lender", {"lender_name": "QuickRupee Credit Pvt Ltd"})
+    assert gone["status"] == "registration_cancelled"
+    miss = await dispatch(ctx, "verify_lender", {"lender_name": "Sahyadri Finserv Pvt. Ltd."})
+    assert miss["status"] == "not_found" and "partner NBFC" in miss["instruction"]
+    assert len(calls) == 1  # the register is read once, then matched in memory
 
 
 def test_normalise_lender():
