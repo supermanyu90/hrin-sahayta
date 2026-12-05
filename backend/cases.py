@@ -155,6 +155,16 @@ class CaseStore:
 
     backend = "unknown"
 
+    async def get_by_ref(self, ref: str) -> Case | None:
+        """Look a case up by its spoken reference, e.g. "HS-CKA4Z"."""
+        ref = ref.strip().upper().replace(" ", "-")
+        if not ref.startswith("HS-"):
+            ref = "HS-" + ref.removeprefix("HS")
+        for case in await self.list(limit=500):
+            if case.ref == ref:
+                return case
+        return None
+
     async def update(self, case_id: str, mutate: Callable[[Case], None]) -> Case | None:
         """Read-modify-write. Last writer wins; one borrower owns one case."""
         case = await self.get(case_id)

@@ -68,6 +68,8 @@ class Settings(BaseSettings):
 
     # --- Counsellor console --------------------------------------------------
     counsellor_passcode: str | None = None
+    #: The borrower app's public URL, for links Case Assist hands counsellors.
+    public_app_url: str | None = None
 
     # --- Retrieval (unchanged from Hrin Vidhi) -------------------------------
     rag_min_score: float = 0.18

@@ -9,4 +9,5 @@ COPY fixtures ./fixtures
 RUN useradd --uid 10001 --no-create-home app
 USER app
 # One worker: each borrower's WebSocket holds a Live session in this process.
-CMD exec uvicorn backend.main:app --host 0.0.0.0 --port ${PORT} --ws-ping-interval 20 --ws-ping-timeout 30 --proxy-headers --forwarded-allow-ips='*'
+# APP_MODULE switches the same image to Case Assist (backend.assist.server:app).
+CMD exec uvicorn ${APP_MODULE:-backend.main:app} --host 0.0.0.0 --port ${PORT} --ws-ping-interval 20 --ws-ping-timeout 30 --proxy-headers --forwarded-allow-ips='*'

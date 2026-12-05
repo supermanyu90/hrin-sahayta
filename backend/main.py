@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from backend.adapters.base import AdapterError
 from backend.adapters.docparser import MockDocumentParser
+from backend.approvals import ApprovalError, approve_and_send
 from backend.cases import Case, CaseStatus, get_case_store, new_case
 from backend.config import FRONTEND_DIR, VERSION, get_settings
 from backend.live.session import LiveRelay, case_view
@@ -34,7 +35,7 @@ from backend.live.tools import ToolContext
 from backend.pipeline import merge_document
 from backend.privacy import install_redacting_logging, strip_image_metadata
 from backend.schemas import Language
-from backend.workspace import WorkspaceError, get_workspace
+from backend.workspace import get_workspace
 
 settings = get_settings()
 install_redacting_logging(settings.log_level.upper())
@@ -231,29 +232,10 @@ async def counsellor_approve(
 ) -> dict:
     _check_passcode(x_passcode)
     case = await _load(case_id)
-    if case.letter is None:
-        raise HTTPException(status_code=409, detail="No letter has been drafted for this case.")
-    body = req.body if req.body and req.body.strip() else case.letter.body_english
     try:
-        res = await get_workspace().send_letter(
-            case.ref, case.letter.subject, body, case.letter_doc_url
-        )
-    except WorkspaceError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-    def mutate(c: Case) -> None:
-        c.approved_by = req.approver
-        c.status = CaseStatus.SENT if res.get("performed") else c.status
-        if c.letter is not None and req.body:
-            c.letter = c.letter.model_copy(update={"body_english": body})
-        c.log("approved", f"by {req.approver}; sent={res.get('performed')}")
-
-    await get_case_store().update(case_id, mutate)
-    return {
-        "sent": bool(res.get("performed")),
-        "to": get_settings().lender_demo_email,
-        "detail": res,
-    }
+        return await approve_and_send(get_case_store(), get_workspace(), case, req.approver, req.body)
+    except ApprovalError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
 
 @app.post("/api/counsellor/cases/{case_id}/close")
