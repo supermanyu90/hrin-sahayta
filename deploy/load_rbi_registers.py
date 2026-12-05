@@ -35,7 +35,6 @@ NBFC_PAGE = "https://rbi.org.in/Scripts/BS_NBFCList.aspx"
 REGISTERED = "https://rbidocs.rbi.org.in/rdocs/content/DOCs/List_of_NBFCs_and_ARCs_registered_with_the_RBI.XLSX"
 CANCELLED = "https://rbidocs.rbi.org.in/rdocs/content/DOCs/List_of_NBFCs_and_ARCs_whose_CoR_has_been_cancelled_by_the_RBI.XLSX"
 BANKS = "https://www.rbi.org.in/scripts/bs_viewcontent.aspx?Id=3657"
-UA = {"User-Agent": "Mozilla/5.0 (Hrin Sahayta register loader; contact via GitHub supermanyu90)"}
 DATASET, TABLE, LOCATION = "hrin_sahayta", "lender_register", "asia-south1"
 SCHEMA = (
     "name:STRING,norm_name:STRING,kind:STRING,status:STRING,category:STRING,"
@@ -57,10 +56,68 @@ MONTHS = [
 ]
 
 
-def get(url: str) -> bytes:
-    r = requests.get(url, headers=UA, timeout=90)
+_SESSION = requests.Session()
+_SESSION.headers.update(
+    {
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-IN,en;q=0.9",
+    }
+)
+OLE = bytes.fromhex("d0cf11e0")
+
+
+def get(url: str, referer: str | None = None) -> bytes:
+    """Fetch like a browser: RBI's file host can refuse bare scripted requests."""
+    headers = {"Referer": referer} if referer else {}
+    r = _SESSION.get(url, headers=headers, timeout=120, allow_redirects=True)
     r.raise_for_status()
     return r.content
+
+
+def describe(blob: bytes) -> str:
+    if blob[:2] == b"PK":
+        kind = "xlsx"
+    elif blob[:4] == OLE:
+        kind = "xls"
+    elif blob[:4] == b"%PDF":
+        kind = "pdf"
+    elif blob.lstrip()[:1] == b"<":
+        kind = "html/text"
+    else:
+        kind = "unknown"
+    return f"{kind}, {len(blob)} bytes, starts {blob[:80]!r}"
+
+
+def _need(module: str):
+    try:
+        return __import__(module)
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--user", module], check=True)
+        return __import__(module)
+
+
+def spreadsheet_rows(blob: bytes):
+    """Yield rows from an .xlsx or legacy .xls file; None marks the start of each sheet."""
+    if blob[:2] == b"PK":
+        openpyxl = _need("openpyxl")
+        wb = openpyxl.load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
+        for ws in wb.worksheets:
+            yield None
+            yield from ws.iter_rows(values_only=True)
+        return
+    if blob[:4] == OLE:
+        xlrd = _need("xlrd")
+        book = xlrd.open_workbook(file_contents=blob)
+        for sh in book.sheets():
+            yield None
+            for i in range(sh.nrows):
+                yield sh.row_values(i)
+        return
+    raise ValueError("not a spreadsheet: " + describe(blob))
 
 
 def as_of_from(text: str) -> str | None:
@@ -83,55 +140,45 @@ def _cell(cells: list[str], i: int | None) -> str | None:
 
 
 def parse_xlsx(blob: bytes, status: str, as_of: str | None, source: str) -> list[dict]:
-    try:
-        import openpyxl
-    except ImportError:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-q", "--user", "openpyxl"], check=True
-        )
-        import openpyxl
-    wb = openpyxl.load_workbook(io.BytesIO(blob), read_only=True, data_only=True)
     out: list[dict] = []
-    for ws in wb.worksheets:
-        cols: dict[str, int | None] | None = None
-        for row in ws.iter_rows(values_only=True):
-            cells = ["" if v is None else str(v).strip() for v in row]
-            low = [c.lower() for c in cells]
-            if cols is None:
-                if as_of is None:
-                    as_of = as_of_from(" ".join(cells)) or as_of
-                name_i = next(
-                    (i for i, c in enumerate(low) if "name" in c and "office" not in c), None
-                )
-                has_regn = any(("regn" in c or "registration" in c or "cor" in c) for c in low)
-                if name_i is not None and has_regn:
-                    cols = {
-                        "name": name_i,
-                        "cor": _find(low, "regn", "registration no", "cor no", "certificate"),
-                        "cat": _find(low, "classification", "category", "activity"),
-                        "layer": _find(low, "layer"),
-                        "ro": _find(low, "regional office", "regional"),
-                    }
-                continue
-            name = _cell(cells, cols["name"]) or ""
-            if not name or name.lower().startswith(("name", "total")) or len(name) < 3:
-                continue
-            cat = " / ".join(
-                x for x in (_cell(cells, cols["cat"]), _cell(cells, cols["layer"])) if x
-            )
-            out.append(
-                {
-                    "name": re.sub(r"\s+", " ", name),
-                    "norm_name": normalise(name),
-                    "kind": "nbfc",
-                    "status": status,
-                    "category": cat or None,
-                    "cor_number": _cell(cells, cols["cor"]),
-                    "regional_office": _cell(cells, cols["ro"]),
-                    "as_of": as_of,
-                    "source": source,
+    cols: dict[str, int | None] | None = None
+    for row in spreadsheet_rows(blob):
+        if row is None:  # a new sheet: find its header row again
+            cols = None
+            continue
+        cells = ["" if v is None else str(v).strip() for v in row]
+        low = [c.lower() for c in cells]
+        if cols is None:
+            if as_of is None:
+                as_of = as_of_from(" ".join(cells)) or as_of
+            name_i = next((i for i, c in enumerate(low) if "name" in c and "office" not in c), None)
+            has_regn = any(("regn" in c or "registration" in c or "cor" in c) for c in low)
+            if name_i is not None and has_regn:
+                cols = {
+                    "name": name_i,
+                    "cor": _find(low, "regn", "registration no", "cor no", "certificate"),
+                    "cat": _find(low, "classification", "category", "activity"),
+                    "layer": _find(low, "layer"),
+                    "ro": _find(low, "regional office", "regional"),
                 }
-            )
+            continue
+        name = _cell(cells, cols["name"]) or ""
+        if not name or name.lower().startswith(("name", "total")) or len(name) < 3:
+            continue
+        cat = " / ".join(x for x in (_cell(cells, cols["cat"]), _cell(cells, cols["layer"])) if x)
+        out.append(
+            {
+                "name": re.sub(r"\s+", " ", name),
+                "norm_name": normalise(name),
+                "kind": "nbfc",
+                "status": status,
+                "category": cat or None,
+                "cor_number": _cell(cells, cols["cor"]),
+                "regional_office": _cell(cells, cols["ro"]),
+                "as_of": as_of,
+                "source": source,
+            }
+        )
     return out
 
 
@@ -205,14 +252,15 @@ def main() -> int:
     page = get(NBFC_PAGE).decode("utf-8", "ignore")
     page_as_of = as_of_from(re.sub(r"<[^>]+>", " ", page))
     print(f"  NBFC list date on rbi.org.in: {page_as_of}")
+    reg_blob = get(REGISTERED, referer=NBFC_PAGE)
+    can_blob = get(CANCELLED, referer=NBFC_PAGE)
+    print(f"  registered file: {describe(reg_blob)[:120]}")
+    print(f"  cancelled file:  {describe(can_blob)[:120]}")
     reg = parse_xlsx(
-        get(REGISTERED),
-        "registered",
-        page_as_of,
-        "RBI: List of NBFCs and ARCs registered with the RBI",
+        reg_blob, "registered", page_as_of, "RBI: List of NBFCs and ARCs registered with the RBI"
     )
     can = parse_xlsx(
-        get(CANCELLED),
+        can_blob,
         "cancelled",
         page_as_of,
         "RBI: List of NBFCs and ARCs whose CoR has been cancelled by the RBI",
