@@ -38,8 +38,8 @@ from backend.schemas import (
 )
 
 # Permitted recovery-contact window, from the Fair Practices Code.
-CONTACT_WINDOW_START = 8 * 60      # 08:00
-CONTACT_WINDOW_END = 19 * 60       # 19:00
+CONTACT_WINDOW_START = 8 * 60  # 08:00
+CONTACT_WINDOW_END = 19 * 60  # 19:00
 
 #: An effective APR this many percentage points above the quoted rate, with no
 #: reducing-balance disclosure, is treated as material. Chosen so that a flat
@@ -182,7 +182,9 @@ def rule_harassment(ctx: RuleContext) -> list[Finding]:
         return []
 
     findings: list[Finding] = []
-    for category in sorted({t.category for t in ctx.notice.threats_detected}, key=lambda c: c.value):
+    for category in sorted(
+        {t.category for t in ctx.notice.threats_detected}, key=lambda c: c.value
+    ):
         support = _THREAT_SUPPORT.get(category)
         if support is None:
             continue
@@ -301,7 +303,11 @@ def rule_undisclosed_charges(ctx: RuleContext) -> list[Finding]:
                 "the disbursal voucher, or that is silently deducted from the amount paid out, "
                 "has not been properly disclosed."
             ),
-            chunk_ids=["rbi-dl-no-hidden-charges", "rbi-dl-kfs-required", "cpa-unfair-trade-practice"],
+            chunk_ids=[
+                "rbi-dl-no-hidden-charges",
+                "rbi-dl-kfs-required",
+                "cpa-unfair-trade-practice",
+            ],
             relief_sought=(
                 "Refund the charges that were not disclosed before sanction, and provide an "
                 "itemised statement of every amount deducted from the disbursed sum."
@@ -438,7 +444,9 @@ def rule_nbfc_registration(ctx: RuleContext) -> list[Finding]:
 
     lender = loan.lender_name or "The lender"
     if loan.nbfc_registration_status is NBFCRegistrationStatus.ABSENT:
-        fact = f"{lender} shows no RBI Certificate of Registration number on the documents provided."
+        fact = (
+            f"{lender} shows no RBI Certificate of Registration number on the documents provided."
+        )
     else:
         fact = (
             f"{lender} shows registration details that could not be read clearly "
@@ -504,8 +512,11 @@ def rule_short_deadline(ctx: RuleContext) -> list[Finding]:
     notice = ctx.notice
     if notice is None or notice.deadline_days is None or notice.deadline_days >= 15:
         return []
-    if notice.notice_type not in (NoticeType.COURT_NOTICE_CLAIM, NoticeType.CHEQUE_BOUNCE,
-                                  NoticeType.LEGAL_DEMAND):
+    if notice.notice_type not in (
+        NoticeType.COURT_NOTICE_CLAIM,
+        NoticeType.CHEQUE_BOUNCE,
+        NoticeType.LEGAL_DEMAND,
+    ):
         return []
     return [
         Finding(

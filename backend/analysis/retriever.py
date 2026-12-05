@@ -355,7 +355,11 @@ class VertexSearchRetriever:
                 continue
             scored = local.get(cid)
             out.append(
-                Retrieved(chunk=chunk, score=scored.score if scored else 0.0, coverage=scored.coverage if scored else 0.0)
+                Retrieved(
+                    chunk=chunk,
+                    score=scored.score if scored else 0.0,
+                    coverage=scored.coverage if scored else 0.0,
+                )
             )
         return out[:top_k]
 

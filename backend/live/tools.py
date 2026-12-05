@@ -29,6 +29,7 @@ from backend.cases import Callback, Case, CaseStatus, CaseStore, Handoff
 from backend.config import get_settings
 from backend.explainer.script import build_script, disclaimer_for
 from backend.finance import analyse_debt
+from backend.gates import REFUSAL_INSTRUCTIONS, Gate
 from backend.grievance.drafter import draft_grievance
 from backend.schemas import Language, RateType
 from backend.workspace import Workspace, WorkspaceError
@@ -118,6 +119,8 @@ class ToolContext:
     #: Called after every tool with (tool name, result, case) so the UI updates.
     on_event: Callable[[str, dict[str, Any], Case | None], Awaitable[None]] | None = None
     calls: list[str] = field(default_factory=list)
+    #: Code-enforced confirmation gates for actions taken on the borrower's behalf.
+    gate: Gate = field(default_factory=Gate)
 
 
 async def _case(ctx: ToolContext) -> Case:
@@ -272,17 +275,16 @@ async def verify_lender(ctx: ToolContext, lender_name: str) -> dict[str, Any]:
     }
 
 
+def _not_confirmed(reason: str) -> dict[str, Any]:
+    return {"status": "not_done", "reason": reason, "instruction": REFUSAL_INSTRUCTIONS[reason]}
+
+
 async def raise_grievance(
-    ctx: ToolContext, borrower_confirmed: bool, borrower_name: str | None = None
+    ctx: ToolContext,
+    confirmation_id: str | None = None,
+    borrower_name: str | None = None,
+    borrower_confirmed: bool | None = None,  # accepted from old clients; ignored
 ) -> dict[str, Any]:
-    if not borrower_confirmed:
-        return {
-            "status": "needs_confirmation",
-            "instruction": (
-                "Read back in one sentence what the complaint will say and to whom, then ask "
-                "'Shall I prepare it?' Call again with borrower_confirmed=true only after a clear yes."
-            ),
-        }
     case = await _case(ctx)
     if case.compliance_report is None or not (
         case.compliance_report.violations or case.compliance_report.flags
@@ -294,6 +296,28 @@ async def raise_grievance(
                 "or notice first, or offer a paralegal callback."
             ),
         }
+    if not confirmation_id:
+        loan = case.parsed_document.loan_facts if case.parsed_document else None
+        p = ctx.gate.issue("raise_grievance", borrower_name=borrower_name, ref=case.ref)
+        return {
+            "status": "needs_confirmation",
+            "confirmation_id": p.confirmation_id,
+            "read_back": {
+                "to": "the Nodal / Grievance Redressal Officer of "
+                + (loan.lender_name if loan and loan.lender_name else "the lender"),
+                "complaints": [v.title for v in case.compliance_report.violations][:4],
+                "points_to_check": len(case.compliance_report.flags),
+                "nothing_sent_until": "a paralegal approves it",
+            },
+            "instruction": (
+                "In ONE sentence, read back who the complaint goes to and its main points, then ask "
+                "'Shall I prepare it?'. STOP and wait for the borrower's answer. Only after they say "
+                f"yes, call raise_grievance again with confirmation_id='{p.confirmation_id}'."
+            ),
+        }
+    ok, reason = ctx.gate.check("raise_grievance", confirmation_id)
+    if not ok:
+        return _not_confirmed(reason)
     loan = case.parsed_document.loan_facts if case.parsed_document else None
     notice = case.parsed_document.notice_facts if case.parsed_document else None
     letter = await draft_grievance(
@@ -342,10 +366,33 @@ async def raise_grievance(
 
 
 async def book_callback(
-    ctx: ToolContext, part_of_day: str = "morning", note: str = ""
+    ctx: ToolContext,
+    part_of_day: str = "morning",
+    note: str = "",
+    confirmation_id: str | None = None,
 ) -> dict[str, Any]:
     case = await _case(ctx)
-    start = next_callback_slot(datetime.now(UTC), part_of_day)
+    if not confirmation_id:
+        start = next_callback_slot(datetime.now(UTC), part_of_day)
+        p = ctx.gate.issue("book_callback", part_of_day=part_of_day, start=start.isoformat())
+        return {
+            "status": "needs_confirmation",
+            "confirmation_id": p.confirmation_id,
+            "proposed_slot_ist": start.strftime("%A %d %B, %I:%M %p"),
+            "instruction": (
+                "Offer this time to the borrower and ask if it suits them. STOP and wait. Only after "
+                f"they agree, call book_callback again with confirmation_id='{p.confirmation_id}'."
+            ),
+        }
+    pending = ctx.gate.pending.get("book_callback")
+    ok, reason = ctx.gate.check("book_callback", confirmation_id)
+    if not ok:
+        return _not_confirmed(reason)
+    start = (
+        datetime.fromisoformat(pending.detail["start"])
+        if pending
+        else next_callback_slot(datetime.now(UTC), part_of_day)
+    )
     performed, event_id, error = False, None, None
     try:
         res = await ctx.workspace.book_callback(case.ref, start.isoformat(), 20, note)
@@ -462,28 +509,36 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "name": "raise_grievance",
         "description": (
             "Draft the formal complaint to the lender's Nodal Officer (with the RBI Ombudsman route) "
-            "as a Google Doc and open a case for paralegal approval. Requires the borrower's explicit yes."
+            "as a Google Doc and open a case for paralegal approval. Two steps: the first call returns a "
+            "read-back and confirmation_id; call again with the id after the borrower says yes."
         ),
         "parameters_json_schema": {
             "type": "object",
             "properties": {
-                "borrower_confirmed": {
-                    "type": "boolean",
-                    "description": "True only after a clear spoken yes.",
+                "confirmation_id": {
+                    "type": "string",
+                    "description": (
+                        "Leave empty on the first call (you get a read-back and an id). Pass the id "
+                        "only after the borrower has answered yes to the read-back."
+                    ),
                 },
                 "borrower_name": {"type": "string"},
             },
-            "required": ["borrower_confirmed"],
         },
     },
     {
         "name": "book_callback",
-        "description": "Book a callback with a paralegal / financial literacy counsellor in Google Calendar.",
+        "description": (
+            "Book a callback with a paralegal / financial literacy counsellor in Google Calendar. "
+            "Two steps: the first call proposes a slot and returns confirmation_id; call again with "
+            "the id after the borrower agrees."
+        ),
         "parameters_json_schema": {
             "type": "object",
             "properties": {
                 "part_of_day": {"type": "string", "enum": ["morning", "afternoon", "evening"]},
                 "note": {"type": "string", "description": "One line on what the borrower needs."},
+                "confirmation_id": {"type": "string"},
             },
         },
     },

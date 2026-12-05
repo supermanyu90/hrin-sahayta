@@ -81,6 +81,13 @@ class Handoff(BaseModel):
     notified: bool = False
 
 
+class LenderReply(BaseModel):
+    summary: str
+    satisfactory: bool
+    recorded_by: str
+    at: datetime = Field(default_factory=_now)
+
+
 class Case(BaseModel):
     case_id: str
     ref: str
@@ -99,6 +106,9 @@ class Case(BaseModel):
     transcript: list[TranscriptLine] = Field(default_factory=list)
     events: list[CaseEvent] = Field(default_factory=list)
     approved_by: str | None = None
+    #: When the approved letter went to the lender; starts the 30-day Ombudsman clock.
+    sent_at: datetime | None = None
+    lender_reply: LenderReply | None = None
 
     def log(self, kind: str, detail: str = "") -> None:
         self.events.append(CaseEvent(kind=kind, detail=redact(detail)))

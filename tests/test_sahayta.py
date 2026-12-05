@@ -114,19 +114,24 @@ async def test_search_rights_refuses_off_topic(store):
     assert no["grounded"] is False
 
 
-async def test_grievance_needs_spoken_yes(store):
+async def test_grievance_first_call_only_reads_back(store):
     case = await _case_with_documents(store)
-    out = await dispatch(_ctx(store, case), "raise_grievance", {"borrower_confirmed": False})
-    assert out["status"] == "needs_confirmation"
+    out = await dispatch(_ctx(store, case), "raise_grievance", {})
+    assert out["status"] == "needs_confirmation" and out["confirmation_id"]
+    assert out["read_back"]["complaints"]
     assert (await store.get(case.case_id)).letter is None
 
 
-async def test_grievance_drafts_and_waits_for_approval(store):
+async def test_grievance_drafts_after_a_spoken_yes(store):
     case = await _case_with_documents(store)
+    ctx = _ctx(store, case)
+    first = await dispatch(ctx, "raise_grievance", {"borrower_name": "Ramesh Kumbhar"})
+    ctx.gate.note_agent()  # the agent reads it back
+    ctx.gate.note_borrower("हो, करा", finished=True)
     out = await dispatch(
-        _ctx(store, case),
+        ctx,
         "raise_grievance",
-        {"borrower_confirmed": True, "borrower_name": "Ramesh Kumbhar"},
+        {"confirmation_id": first["confirmation_id"], "borrower_name": "Ramesh Kumbhar"},
     )
     assert out["status"] == "drafted"
     assert out["google_doc_created"] is False  # no Apps Script configured: never claimed
@@ -136,10 +141,58 @@ async def test_grievance_drafts_and_waits_for_approval(store):
     assert "NOTHING is sent" in out["instruction"]
 
 
+async def test_grievance_refused_when_model_answers_itself(store):
+    """Read-back and confirm in one breath, with no word from the borrower: refused in code."""
+    case = await _case_with_documents(store)
+    ctx = _ctx(store, case)
+    first = await dispatch(ctx, "raise_grievance", {})
+    out = await dispatch(ctx, "raise_grievance", {"confirmation_id": first["confirmation_id"]})
+    assert out["status"] == "not_done" and out["reason"] == "borrower_not_heard_yet"
+    assert (await store.get(case.case_id)).letter is None
+
+
+@pytest.mark.parametrize("reply", ["नहीं, अभी नहीं", "nako", "no wait", "रुको"])
+async def test_grievance_refused_when_borrower_says_no(store, reply):
+    case = await _case_with_documents(store)
+    ctx = _ctx(store, case)
+    first = await dispatch(ctx, "raise_grievance", {})
+    ctx.gate.note_agent()
+    ctx.gate.note_borrower(reply, finished=True)
+    out = await dispatch(ctx, "raise_grievance", {"confirmation_id": first["confirmation_id"]})
+    assert out["reason"] == "borrower_refused"
+    assert (await store.get(case.case_id)).letter is None
+    # The id is spent: it cannot be replayed after a no.
+    ctx.gate.note_borrower("haan", finished=True)
+    again = await dispatch(ctx, "raise_grievance", {"confirmation_id": first["confirmation_id"]})
+    assert again["reason"] == "no_matching_request"
+
+
+async def test_grievance_rejects_a_made_up_id(store):
+    case = await _case_with_documents(store)
+    ctx = _ctx(store, case)
+    await dispatch(ctx, "raise_grievance", {})
+    ctx.gate.note_borrower("haan", finished=True)
+    out = await dispatch(ctx, "raise_grievance", {"confirmation_id": "abc123"})
+    assert out["reason"] == "no_matching_request"
+
+
+async def test_callback_two_steps_keeps_the_offered_slot(store):
+    case = new_case(Language.HINDI, Settings())
+    await store.put(case)
+    ctx = _ctx(store, case)
+    first = await dispatch(ctx, "book_callback", {"part_of_day": "evening"})
+    assert first["status"] == "needs_confirmation"
+    assert (await store.get(case.case_id)).callback is None
+    ctx.gate.note_agent()
+    ctx.gate.note_borrower("ठीक है", finished=True)
+    out = await dispatch(ctx, "book_callback", {"confirmation_id": first["confirmation_id"]})
+    assert out["status"] == "recorded" and out["when_ist"] == first["proposed_slot_ist"]
+
+
 async def test_grievance_without_findings_is_refused(store):
     case = new_case(Language.HINDI, Settings())
     await store.put(case)
-    out = await dispatch(_ctx(store, case), "raise_grievance", {"borrower_confirmed": True})
+    out = await dispatch(_ctx(store, case), "raise_grievance", {})
     assert out["status"] == "nothing_to_file"
 
 

@@ -71,12 +71,15 @@ WHAT YOU DO
 4. If the lender's name is known, call verify_lender to check it against the RBI register.
    For any question about what a lender or agent may do, call search_rights. If it is not
    grounded, say you could not confirm it — never answer from general knowledge.
-5. Offer to draft a complaint to the lender's Nodal Officer. Read back in one sentence what it
-   will say. The moment they say yes (हो, हाँ, ஆமா, అవును, yes...), call raise_grievance with
-   borrower_confirmed=true IN THAT SAME TURN. Never say you are "preparing" or "writing" the
-   letter without calling the tool, and never ask them to tell you when it is done. Afterwards,
-   say clearly that nothing is sent to anyone until a paralegal reviews and approves it.
-6. Offer a callback with a paralegal (book_callback).
+5. Offer to draft a complaint to the lender's Nodal Officer. Call raise_grievance WITHOUT a
+   confirmation_id: it returns a read-back and an id. Read that back in one sentence and ask
+   "Shall I prepare it?", then stop and listen. The moment they say yes (हो, हाँ, ஆமா, అవును,
+   yes...), call raise_grievance again with that confirmation_id IN THAT SAME TURN. The server
+   refuses the second call if the borrower has not answered or said no. Never say you are
+   "preparing" or "writing" the letter without calling the tool. Afterwards, say clearly that
+   nothing is sent to anyone until a paralegal reviews and approves it.
+6. Offer a callback with a paralegal: book_callback first proposes a time and returns an id;
+   offer the time, and after they agree call it again with that id.
 
 NEVER
 - Never invent a law, section number, figure or deadline. Numbers and rules come from tools.
@@ -154,20 +157,29 @@ def adk_tools(ctx: ToolContext) -> list:
         BigQuery. Say what the result is and that the borrower should confirm on rbi.org.in."""
         return await dispatch(ctx, "verify_lender", {"lender_name": lender_name})
 
-    async def raise_grievance(borrower_confirmed: bool, borrower_name: str = "") -> dict:
+    async def raise_grievance(confirmation_id: str = "", borrower_name: str = "") -> dict:
         """Draft the formal complaint to the lender's Nodal Officer (with the RBI Ombudsman
-        route) as a Google Doc and open a case for paralegal approval. borrower_confirmed must
-        be true only after a clear spoken yes."""
+        route) as a Google Doc and open a case for paralegal approval. Two steps: call with no
+        confirmation_id to get a read-back and an id; read it back and ask; after the borrower
+        says yes, call again with that confirmation_id."""
         return await dispatch(
             ctx,
             "raise_grievance",
-            {"borrower_confirmed": borrower_confirmed, "borrower_name": borrower_name or None},
+            {"confirmation_id": confirmation_id or None, "borrower_name": borrower_name or None},
         )
 
-    async def book_callback(part_of_day: str = "morning", note: str = "") -> dict:
+    async def book_callback(
+        part_of_day: str = "morning", note: str = "", confirmation_id: str = ""
+    ) -> dict:
         """Book a callback with a paralegal / financial literacy counsellor in Google Calendar.
-        part_of_day is one of: morning, afternoon, evening."""
-        return await dispatch(ctx, "book_callback", {"part_of_day": part_of_day, "note": note})
+        part_of_day is one of: morning, afternoon, evening. Two steps: call with no
+        confirmation_id to get a proposed time and an id; after the borrower agrees, call again
+        with that confirmation_id."""
+        return await dispatch(
+            ctx,
+            "book_callback",
+            {"part_of_day": part_of_day, "note": note, "confirmation_id": confirmation_id or None},
+        )
 
     async def handoff_to_human(reason: str, urgency: str) -> dict:
         """Bring in a person now. urgency is one of: routine, urgent, crisis. Use crisis for
@@ -366,6 +378,7 @@ class LiveRelay:
                     types.Blob(data=base64.b64decode(msg["data"]), mime_type="audio/pcm;rate=16000")
                 )
             elif kind == "text" and msg.get("text", "").strip():
+                self.ctx.gate.note_borrower(msg["text"], finished=True)
                 self._pending_transcript.append(("borrower", msg["text"]))
                 self._queue.send_content(
                     types.Content(role="user", parts=[types.Part(text=msg["text"])])
@@ -400,6 +413,12 @@ class LiveRelay:
     async def _transcript(self, role: str, tr) -> None:
         if tr is None or not tr.text:
             return
+        # The confirmation gates need to know whether the borrower has spoken
+        # since a read-back, and what they last said.
+        if role == "borrower":
+            self.ctx.gate.note_borrower(tr.text, finished=bool(tr.finished))
+        else:
+            self.ctx.gate.note_agent()
         if tr.finished:
             # The final, complete text for this utterance: keep it, and let the
             # screen replace whatever fragments it showed.

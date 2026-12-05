@@ -28,13 +28,19 @@ PROJECT = sys.argv[1]
 DATASET, LOCATION, STORE = "hrin_sahayta", "asia-south1", "hs-legal-corpus"
 creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
 creds.refresh(google.auth.transport.requests.Request())
-H = {"Authorization": f"Bearer {creds.token}", "X-Goog-User-Project": PROJECT, "Content-Type": "application/json"}
+H = {
+    "Authorization": f"Bearer {creds.token}",
+    "X-Goog-User-Project": PROJECT,
+    "Content-Type": "application/json",
+}
 
 
 def call(method, url, body=None, ok=(200,)):
     r = requests.request(method, url, headers=H, json=body, timeout=60)
     if r.status_code not in ok:
-        print(f"  {method} {url.split('googleapis.com')[-1][:90]} -> {r.status_code} {r.text[:200]}")
+        print(
+            f"  {method} {url.split('googleapis.com')[-1][:90]} -> {r.status_code} {r.text[:200]}"
+        )
     return r
 
 
@@ -44,13 +50,25 @@ def sh(cmd):
 
 # ---------------------------------------------------------------- BigQuery
 print("==> BigQuery")
-sh(f"bq --location={LOCATION} mk --dataset --description='Hrin Sahayta: NBFC register sample and anonymised insights' {PROJECT}:{DATASET}")
+sh(
+    f"bq --location={LOCATION} mk --dataset --description='Hrin Sahayta: NBFC register sample and anonymised insights' {PROJECT}:{DATASET}"
+)
 schema_events = (
     "event_time:TIMESTAMP,event:STRING,case_hash:STRING,language:STRING,lender:STRING,violation_rules:STRING,"
     "flag_rules:STRING,violations:INTEGER,flags:INTEGER,quoted_rate:FLOAT,all_in_apr:FLOAT,hidden_cost_gap:FLOAT,"
     "handoff_urgency:STRING,status:STRING"
 )
-sh(f"bq mk --table --time_partitioning_field=event_time {PROJECT}:{DATASET}.case_events {schema_events}")
+sh(
+    f"bq mk --table --time_partitioning_field=event_time {PROJECT}:{DATASET}.case_events {schema_events}"
+)
+schema_audit = (
+    "event_time:TIMESTAMP,action:STRING,case_ref:STRING,approver:STRING,approver_verified:BOOLEAN,"
+    "channel:STRING,letter_hash:STRING,sent:BOOLEAN"
+)
+r = sh(
+    f"bq mk --table --time_partitioning_field=event_time {PROJECT}:{DATASET}.approval_audit {schema_audit}"
+)
+print("  approval_audit:", "created" if r.returncode == 0 else "exists")
 r = sh(
     f"bq load --replace --source_format=NEWLINE_DELIMITED_JSON {PROJECT}:{DATASET}.nbfc_register "
     f"{ROOT}/data/nbfc_register_sample.jsonl "
@@ -83,8 +101,15 @@ for f in sorted((ROOT / "backend" / "corpus").glob("*.json")):
         docs.append(
             {
                 "id": c["chunk_id"],
-                "structData": {"chunk_id": c["chunk_id"], "title": c["title"], "source": c.get("source", "")},
-                "content": {"mimeType": "text/plain", "rawBytes": base64.b64encode(text.encode()).decode()},
+                "structData": {
+                    "chunk_id": c["chunk_id"],
+                    "title": c["title"],
+                    "source": c.get("source", ""),
+                },
+                "content": {
+                    "mimeType": "text/plain",
+                    "rawBytes": base64.b64encode(text.encode()).decode(),
+                },
             }
         )
 r = call(
@@ -98,12 +123,19 @@ print(f"  importing {len(docs)} legal summaries:", r.status_code)
 print("==> Log-based latency metric")
 cfg = ROOT / "deploy" / "latency_metric.yaml"
 cfg.write_text(
-    "filter: resource.type=\"cloud_run_revision\" AND jsonPayload.metric=\"turn_latency_ms\"\n"
+    'filter: resource.type="cloud_run_revision" AND jsonPayload.metric="turn_latency_ms"\n'
     "description: Borrower end-of-speech to first agent audio, per turn (ms)\n"
     "valueExtractor: EXTRACT(jsonPayload.value)\n"
     "metricDescriptor:\n  metricKind: DELTA\n  valueType: DISTRIBUTION\n  unit: ms\n"
     "bucketOptions:\n  exponentialBuckets:\n    numFiniteBuckets: 20\n    growthFactor: 1.4\n    scale: 100\n"
 )
-r = sh(f"gcloud logging metrics create turn_latency_ms --project {PROJECT} --config-from-file={cfg}")
-print("  metric:", "created" if r.returncode == 0 else ("exists" if "already exists" in r.stderr else r.stderr[-200:]))
+r = sh(
+    f"gcloud logging metrics create turn_latency_ms --project {PROJECT} --config-from-file={cfg}"
+)
+print(
+    "  metric:",
+    "created"
+    if r.returncode == 0
+    else ("exists" if "already exists" in r.stderr else r.stderr[-200:]),
+)
 print("Done.")

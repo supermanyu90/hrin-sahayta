@@ -82,14 +82,12 @@ class Translator(Adapter):
         text: str,
         source: Language,
         target: Language,
-    ) -> TranslationResult:
-        ...
+    ) -> TranslationResult: ...
 
 
 class TextToSpeech(Adapter):
     @abstractmethod
-    async def synthesize(self, text: str, language: Language) -> SpeechAudio:
-        ...
+    async def synthesize(self, text: str, language: Language) -> SpeechAudio: ...
 
 
 class DocumentParser(Adapter):
@@ -122,8 +120,7 @@ class LLM(Adapter):
         system: str | None = None,
         max_tokens: int = 2048,
         effort: Literal["low", "medium", "high"] = "medium",
-    ) -> str:
-        ...
+    ) -> str: ...
 
 
 def require_sdk(provider: str, module: str, package: str) -> None:
@@ -160,6 +157,4 @@ async def with_timeout(coro, seconds: float, provider: str, what: str):
     try:
         return await asyncio.wait_for(coro, timeout=seconds)
     except TimeoutError as exc:
-        raise AdapterError(
-            provider, f"{what} exceeded {seconds:g}s and was abandoned"
-        ) from exc
+        raise AdapterError(provider, f"{what} exceeded {seconds:g}s and was abandoned") from exc

@@ -370,9 +370,7 @@ def _index_for(language: Language) -> tuple[BM25Index[str], dict[str, str]]:
             continue
         sentences[key] = text
         hint = _HINTS.get(key, {}).get(language.value, "")
-        documents.append(
-            (key, tokenize_vernacular(f"{(hint + ' ') * _HINT_BOOST}{text}"))
-        )
+        documents.append((key, tokenize_vernacular(f"{(hint + ' ') * _HINT_BOOST}{text}")))
 
     return BM25Index(documents), sentences
 

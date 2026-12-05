@@ -15,14 +15,24 @@ import sys
 from google import genai
 from google.genai import types
 
-LIVE_CANDIDATES = [("gemini-3.8-live", "asia-south1"), ("gemini-live-2.5-flash-native-audio", "asia-south1"),
-                   ("gemini-3.8-live", "us-central1")]
-FLASH_CANDIDATES = [("gemini-3.8-flash", "global"), ("gemini-3.5-flash", "global"), ("gemini-2.5-flash", "global")]
+LIVE_CANDIDATES = [
+    ("gemini-3.8-live", "asia-south1"),
+    ("gemini-live-2.5-flash-native-audio", "asia-south1"),
+    ("gemini-3.8-live", "us-central1"),
+]
+FLASH_CANDIDATES = [
+    ("gemini-3.8-flash", "global"),
+    ("gemini-3.5-flash", "global"),
+    ("gemini-2.5-flash", "global"),
+]
 
 
 async def probe_live(project: str, model: str, location: str) -> bool:
     client = genai.Client(vertexai=True, project=project, location=location)
-    cfg = types.LiveConnectConfig(response_modalities=["AUDIO"], output_audio_transcription=types.AudioTranscriptionConfig())
+    cfg = types.LiveConnectConfig(
+        response_modalities=["AUDIO"], output_audio_transcription=types.AudioTranscriptionConfig()
+    )
+
     async def once() -> None:
         async with client.aio.live.connect(model=model, config=cfg) as s:
             await s.send_realtime_input(text="Say OK.")
@@ -42,9 +52,13 @@ def probe_flash(project: str, model: str, location: str) -> bool:
     client = genai.Client(vertexai=True, project=project, location=location)
     try:
         r = client.models.generate_content(
-            model=model, contents="Reply with the JSON {\"ok\": true}",
-            config=types.GenerateContentConfig(response_mime_type="application/json",
-                                               response_json_schema={"type": "object", "properties": {"ok": {"type": "boolean"}}}))
+            model=model,
+            contents='Reply with the JSON {"ok": true}',
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_json_schema={"type": "object", "properties": {"ok": {"type": "boolean"}}},
+            ),
+        )
         return '"ok"' in (r.text or "")
     except Exception as exc:  # noqa: BLE001
         print(f"  flash {model} @ {location}: {str(exc)[:160]}", file=sys.stderr)
@@ -61,7 +75,9 @@ async def main(project: str) -> int:
     if not live or not flash:
         print("NO_MODEL", file=sys.stderr)
         return 1
-    print(f"LIVE_MODEL={live[0]}\nLIVE_LOCATION={live[1]}\nFLASH_MODEL={flash[0]}\nFLASH_LOCATION={flash[1]}")
+    print(
+        f"LIVE_MODEL={live[0]}\nLIVE_LOCATION={live[1]}\nFLASH_MODEL={flash[0]}\nFLASH_LOCATION={flash[1]}"
+    )
     return 0
 
 

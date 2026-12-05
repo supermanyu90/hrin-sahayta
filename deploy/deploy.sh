@@ -31,8 +31,10 @@ echo "==> Firestore (Native mode, $REGION)"
 if ! gcloud firestore databases describe --database="(default)" --project "$PROJECT" >/dev/null 2>&1; then
   gcloud firestore databases create --location="$REGION" --type=firestore-native --project "$PROJECT"
 fi
-gcloud firestore fields ttls update expire_at --collection-group=cases --enable-ttl --async \
-  --project "$PROJECT" >/dev/null 2>&1 || echo "   (TTL policy already set or pending)"
+for GROUP in cases assist_sessions; do
+  gcloud firestore fields ttls update expire_at --collection-group="$GROUP" --enable-ttl --async \
+    --project "$PROJECT" >/dev/null 2>&1 || echo "   (TTL policy on $GROUP already set or pending)"
+done
 
 echo "==> Service account"
 gcloud iam service-accounts describe "$SA" --project "$PROJECT" >/dev/null 2>&1 || \

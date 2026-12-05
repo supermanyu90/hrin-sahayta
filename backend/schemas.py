@@ -146,7 +146,9 @@ class LoanFacts(StrictModel):
     processing_fee: float | None = Field(default=None, ge=0.0, description="Rupees.")
     other_fees: list[Fee] = Field(default_factory=list)
     penalty_rate: float | None = Field(
-        default=None, ge=0.0, description="Percent. Per-month unless penalty_rate_basis says otherwise."
+        default=None,
+        ge=0.0,
+        description="Percent. Per-month unless penalty_rate_basis says otherwise.",
     )
     penalty_rate_basis: Literal["per_month", "per_annum", "one_time"] | None = None
     emi: float | None = Field(default=None, ge=0.0)
@@ -158,7 +160,9 @@ class LoanFacts(StrictModel):
     kfs_present: bool | None = Field(
         default=None, description="Was a Key Fact Statement attached? None = cannot tell."
     )
-    apr_disclosed: bool | None = Field(default=None, description="Was an all-in APR printed anywhere?")
+    apr_disclosed: bool | None = Field(
+        default=None, description="Was an all-in APR printed anywhere?"
+    )
     source_notes: list[str] = Field(
         default_factory=list, description="Parser remarks, e.g. 'penalty clause illegible'."
     )
@@ -378,7 +382,9 @@ class Severity(str, Enum):
 class Citation(StrictModel):
     """A pointer into the seeded corpus. Never free text invented by an LLM."""
 
-    chunk_id: str = Field(description="Stable id of the corpus chunk, e.g. 'rbi-fpc-recovery-hours'.")
+    chunk_id: str = Field(
+        description="Stable id of the corpus chunk, e.g. 'rbi-fpc-recovery-hours'."
+    )
     title: str
     source: str = Field(description="Human-readable provenance, e.g. 'RBI Fair Practices Code'.")
     citation: str = Field(description="Clause/section reference as recorded in the corpus.")
@@ -409,7 +415,9 @@ class Flag(StrictModel):
     title: str
     severity: Severity
     detail: str
-    action: str = Field(description="What the borrower should do, e.g. 'verify on RBI's NBFC list'.")
+    action: str = Field(
+        description="What the borrower should do, e.g. 'verify on RBI's NBFC list'."
+    )
     lender_ask: str = Field(
         default="",
         description=(

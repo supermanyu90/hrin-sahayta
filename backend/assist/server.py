@@ -2,8 +2,13 @@
 
 Deployed as its own Cloud Run service, hrin-sahayta-assist, with
 --no-allow-unauthenticated. Gemini Enterprise calls it with a Google-signed ID
-token for the Discovery Engine service agent, which holds roles/run.invoker, so
-nothing else on the internet can reach it.
+token for the Discovery Engine service agent (in X-Serverless-Authorization),
+which holds roles/run.invoker, so nothing else on the internet can reach it.
+
+When registered with an OAuth authorization resource (deploy/setup_ge_oauth.sh),
+Gemini Enterprise also sends the signed-in user's access token in the standard
+Authorization header. `backend.assist.identity` verifies it with Google, and
+the agent's tools use the verified email to decide who may act.
 
 Endpoints
   GET  /.well-known/agent-card.json   the agent card (also pasted at registration)
@@ -17,13 +22,14 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections import OrderedDict
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend.assist.agent import CaseAssist
+from backend.assist.identity import bearer, verify
+from backend.assist.sessions import FirestoreBackend, MemoryBackend, PersistentSessionService
 from backend.cases import get_case_store
 from backend.config import VERSION, get_settings
 from backend.privacy import install_redacting_logging
@@ -34,10 +40,12 @@ install_redacting_logging(settings.log_level.upper())
 log = logging.getLogger("case_assist")
 app = FastAPI(title="Hrin Sahayta — Case Assist (A2A)", version=VERSION)
 
-#: Conversation history per A2A contextId. One small instance holds these;
-#: losing them (a restart) only costs the counsellor the earlier turns.
-_HISTORY: OrderedDict[str, list] = OrderedDict()
-_MAX_CONTEXTS = 200
+#: ADK sessions, one per Gemini Enterprise conversation (A2A contextId), kept
+#: in memory and saved to Firestore after each turn, so a restart or a second
+#: instance picks the conversation up where it was.
+_SESSIONS = PersistentSessionService(
+    FirestoreBackend(settings.google_cloud_project) if settings.use_firestore else MemoryBackend()
+)
 
 ICON = "data:image/svg+xml;base64," + (
     "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMwMDIzNTEiLz48dGV4dCB4PSIzMiIgeT0iNDMiIGZvbnQtc2l6ZT0iMzAiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmZmZmYiIGZvbnQtZmFtaWx5PSJzYW5zLXNlcmlmIj4mIzgzNzc7PC90ZXh0Pjwvc3ZnPg=="
@@ -82,9 +90,29 @@ def agent_card(base_url: str) -> dict[str, Any]:
             {
                 "id": "approve",
                 "name": "Approve a grievance letter",
-                "description": "Previews, then sends an approved letter. Needs the counsellor's name and an explicit yes.",
+                "description": (
+                    "Two steps: preview, then send on the counsellor's next message. Only a "
+                    "verified, rostered Gemini Enterprise user can send; every approval is audited."
+                ),
                 "tags": ["approve", "letter", "human-in-the-loop"],
-                "examples": ["Approve HS-CKA4Z — I'm Priya, send it"],
+                "examples": ["Preview the letter for HS-CKA4Z", "Yes, send it"],
+            },
+            {
+                "id": "followups",
+                "name": "30-day follow-ups",
+                "description": (
+                    "Finds complaints with no lender reply in 30 days (or an unsatisfactory one) and "
+                    "drafts the RBI Integrated Ombudsman complaint for the borrower to file."
+                ),
+                "tags": ["ombudsman", "follow-up", "RBI"],
+                "examples": ["Which complaints are due for the Ombudsman?"],
+            },
+            {
+                "id": "rules",
+                "name": "Look up an RBI rule",
+                "description": "Answers from the legal corpus with sources, or says it cannot confirm.",
+                "tags": ["RBI", "rights", "citations"],
+                "examples": ["Can a recovery agent call a borrower's employer?"],
             },
         ],
     }
@@ -127,22 +155,32 @@ def _agent_message(text: str, context_id: str, task_id: str | None = None) -> di
     return msg
 
 
-async def _handle(params: dict[str, Any], console_url: str) -> dict[str, Any]:
+async def _handle(
+    params: dict[str, Any], console_url: str, authorization: str | None = None
+) -> dict[str, Any]:
     message = params.get("message") or {}
     context_id = message.get("contextId") or params.get("contextId") or str(uuid.uuid4())
     user_text = _text_of(message)
     if not user_text:
         return _agent_message("Please send your question as text.", context_id)
-    history = _HISTORY.pop(context_id, [])
-    agent = CaseAssist(get_settings(), get_case_store(), get_workspace(), console_url=console_url)
+    identity = await verify(bearer(authorization), get_settings())
+    log.info(
+        "Case Assist turn: user %s",
+        "verified" if identity and identity.verified else "unverified",
+    )
+    agent = CaseAssist(
+        get_settings(),
+        get_case_store(),
+        get_workspace(),
+        console_url=console_url,
+        sessions=_SESSIONS,
+    )
     try:
-        answer = await agent.respond(history, user_text)
+        answer = await agent.respond(context_id, user_text, identity)
+        log.info("Case Assist tools: %s", ",".join(agent.last_tools) or "-")
     except Exception:
         log.exception("Case Assist failed")
         answer = "Something went wrong while reading the cases. Please try again."
-    _HISTORY[context_id] = history[-40:]
-    while len(_HISTORY) > _MAX_CONTEXTS:
-        _HISTORY.popitem(last=False)
     return _agent_message(answer, context_id, message.get("taskId"))
 
 
@@ -162,7 +200,9 @@ async def jsonrpc(request: Request):
     method = req.get("method")
     log.info("A2A JSON-RPC %s", method)
     if method in ("message/send", "message/stream"):
-        result = await _handle(req.get("params") or {}, _console_url())
+        result = await _handle(
+            req.get("params") or {}, _console_url(), request.headers.get("authorization")
+        )
         envelope = {"jsonrpc": "2.0", "id": rid, "result": result}
         if method == "message/send":
             return JSONResponse(envelope)
@@ -184,13 +224,13 @@ async def jsonrpc(request: Request):
 async def rest_send(request: Request):
     body = await request.json()
     log.info("A2A HTTP+JSON message:send")
-    return JSONResponse(await _handle(body, _console_url()))
+    return JSONResponse(await _handle(body, _console_url(), request.headers.get("authorization")))
 
 
 @app.post("/v1/message:stream")
 async def rest_stream(request: Request):
     body = await request.json()
-    result = await _handle(body, _console_url())
+    result = await _handle(body, _console_url(), request.headers.get("authorization"))
 
     async def events():
         yield f"data: {json.dumps(result, ensure_ascii=False)}\n\n"

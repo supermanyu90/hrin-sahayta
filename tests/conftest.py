@@ -56,11 +56,12 @@ def _no_accidental_network(monkeypatch: pytest.MonkeyPatch) -> None:
     for nearly two minutes before anyone could see what was wrong.
     """
 
-    def _refuse(*args, **kwargs):  # pragma: no cover - only runs on a mistake
-        raise AssertionError(
-            "A test tried to construct a real provider client. Tests must use the "
-            "offline implementations or stub the SDK — see tests/conftest.py."
-        )
+    class _refuse:
+        def __init__(self, *args, **kwargs):  # pragma: no cover - only runs on a mistake
+            raise AssertionError(
+                "A test tried to construct a real provider client. Tests must use the "
+                "offline implementations or stub the SDK — see tests/conftest.py."
+            )
 
     for module, attr in (("anthropic", "AsyncAnthropic"), ("google.genai", "Client")):
         # raising=False covers an SDK that is not installed in this environment.

@@ -47,8 +47,7 @@ def analyse_debt(
     if rate_type is RateType.REDUCING:
         emi = emi_from_reducing(principal, quoted_rate, tenure_months)
         assumptions.append(
-            "Lender quoted a reducing-balance rate, so the EMI is the standard "
-            "annuity instalment."
+            "Lender quoted a reducing-balance rate, so the EMI is the standard annuity instalment."
         )
     else:
         emi = emi_from_flat(principal, quoted_rate, tenure_months)

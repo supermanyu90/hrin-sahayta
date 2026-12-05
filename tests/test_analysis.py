@@ -142,8 +142,13 @@ def test_tokenizer_drops_stopwords_and_single_characters() -> None:
 
 def test_tokenizer_stems_so_inflections_match() -> None:
     """Without this, a borrower asking about 'calls' misses text saying 'call'."""
-    for pair in [("calls", "call"), ("called", "call"), ("charges", "charge"),
-                 ("threatened", "threaten"), ("agencies", "agency")]:
+    for pair in [
+        ("calls", "call"),
+        ("called", "call"),
+        ("charges", "charge"),
+        ("threatened", "threaten"),
+        ("agencies", "agency"),
+    ]:
         assert tokenize(pair[0]) == tokenize(pair[1]), pair
 
 
@@ -158,7 +163,10 @@ def test_stemmer_handles_short_words_without_mangling_them() -> None:
     [
         ("agent called me at 6 in the morning", "rbi-fpc-recovery-hours"),
         ("they will tell my wife's family about the loan", "rbi-fpc-third-party-contact"),
-        ("is a court notice from a recovery agency genuine", "ni-138-court-notice-vs-private-letter"),
+        (
+            "is a court notice from a recovery agency genuine",
+            "ni-138-court-notice-vs-private-letter",
+        ),
         ("what is the real interest on a flat rate loan", "rbi-dl-apr-disclosure"),
         ("how do I complain to the RBI ombudsman", "rbios-what-it-can-address"),
         ("can they arrest me for not paying", "ni-138-no-arrest-for-debt"),
@@ -358,7 +366,9 @@ def test_fake_court_notice_fires_only_when_disproved() -> None:
 
 def test_undisclosed_fees_are_a_violation_but_disclosed_ones_are_not() -> None:
     hidden = LoanFacts(
-        other_fees=[Fee(label="Documentation charges", amount=750, disclosed_in_sanction_letter=False)]
+        other_fees=[
+            Fee(label="Documentation charges", amount=750, disclosed_in_sanction_letter=False)
+        ]
     )
     assert any(
         v.rule_id == "R-004-undisclosed-charges"
@@ -366,7 +376,9 @@ def test_undisclosed_fees_are_a_violation_but_disclosed_ones_are_not() -> None:
     )
 
     disclosed = LoanFacts(
-        other_fees=[Fee(label="Documentation charges", amount=750, disclosed_in_sanction_letter=True)]
+        other_fees=[
+            Fee(label="Documentation charges", amount=750, disclosed_in_sanction_letter=True)
+        ]
     )
     assert not any(
         v.rule_id == "R-004-undisclosed-charges"
@@ -477,9 +489,7 @@ def test_ungrounded_answer_names_no_statute() -> None:
 
 def test_the_mock_llm_returns_the_grounded_draft_unchanged() -> None:
     plain = asyncio.run(answer_question("Can they call me at 6 in the morning?"))
-    polished = asyncio.run(
-        answer_question("Can they call me at 6 in the morning?", llm=MockLLM())
-    )
+    polished = asyncio.run(answer_question("Can they call me at 6 in the morning?", llm=MockLLM()))
     assert polished.answer == plain.answer
     assert polished.grounded
 

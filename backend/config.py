@@ -68,6 +68,13 @@ class Settings(BaseSettings):
 
     # --- Counsellor console --------------------------------------------------
     counsellor_passcode: str | None = None
+
+    # --- Case Assist in Gemini Enterprise -----------------------------------
+    #: Google account emails (comma or semicolon separated) allowed to approve and act on cases.
+    counsellor_emails: str | None = None
+    #: OAuth client ID registered as the Gemini Enterprise authorization for Case Assist;
+    #: user tokens issued to any other client are rejected.
+    ge_oauth_client_id: str | None = None
     #: The borrower app's public URL, for links Case Assist hands counsellors.
     public_app_url: str | None = None
 
@@ -95,6 +102,11 @@ class Settings(BaseSettings):
             # A blank variable is an unset one: fall back to the default.
             return {k: v for k, v in values.items() if not (isinstance(v, str) and not v.strip())}
         return values
+
+    @property
+    def counsellor_roster(self) -> set[str]:
+        raw = ",".join(x for x in (self.counsellor_emails, self.counsellor_email) if x)
+        return {e.strip().lower() for e in raw.replace(";", ",").split(",") if e.strip()}
 
     @property
     def has_google(self) -> bool:

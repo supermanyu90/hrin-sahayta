@@ -77,9 +77,13 @@ async def health() -> dict:
         },
         "agent_framework": "Google ADK",
         "case_store": get_case_store().backend,
-        "retrieval": f"vertex-ai-search:{s.vertex_search_datastore}" if s.use_vertex_search else "bm25 (local)",
+        "retrieval": f"vertex-ai-search:{s.vertex_search_datastore}"
+        if s.use_vertex_search
+        else "bm25 (local)",
         "bigquery": s.bq_dataset if s.use_bigquery else "off",
-        "redaction": "sensitive-data-protection + regex" if (s.has_google and s.use_dlp) else "regex",
+        "redaction": "sensitive-data-protection + regex"
+        if (s.has_google and s.use_dlp)
+        else "regex",
         "voice_note": "cloud-text-to-speech" if s.has_google else "off",
         "workspace": "apps_script"
         if s.has_workspace

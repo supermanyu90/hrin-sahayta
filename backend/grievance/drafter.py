@@ -158,9 +158,7 @@ def build_letter_text(
             # `flag.action` is written for the borrower ("verify this lender on
             # RBI's list"); putting that to the lender would be nonsense. The
             # rules supply a separate lender-facing question.
-            ask = flag.lender_ask or (
-                "Please respond to this point in writing."
-            )
+            ask = flag.lender_ask or ("Please respond to this point in writing.")
             parts.append(f"        What I ask you to state: {ask}")
 
     # -- 5. relief ----------------------------------------------------------
@@ -208,15 +206,12 @@ def _chronology(notice: NoticeFacts | None, debt: DebtAnalysis | None) -> list[s
             when = f"on {event.on_date.isoformat()} " if event.on_date else ""
             who = f" by {event.caller}" if event.caller else ""
             lines.append(
-                f"   2.{counter} I was contacted {when}at {event.time_24h}"
-                f"{who} ({event.channel})."
+                f"   2.{counter} I was contacted {when}at {event.time_24h}{who} ({event.channel})."
             )
             counter += 1
 
         for threat in notice.threats_detected:
-            lines.append(
-                f'   2.{counter} I was told, in terms: "{threat.quote}"'
-            )
+            lines.append(f'   2.{counter} I was told, in terms: "{threat.quote}"')
             counter += 1
 
         if notice.notice_type.value == "court_notice_claim" and notice.sender_is_court is False:
@@ -229,9 +224,7 @@ def _chronology(notice: NoticeFacts | None, debt: DebtAnalysis | None) -> list[s
 
         if notice.demand_amount is not None:
             deadline = (
-                f" within {notice.deadline_days} days"
-                if notice.deadline_days is not None
-                else ""
+                f" within {notice.deadline_days} days" if notice.deadline_days is not None else ""
             )
             lines.append(
                 f"   2.{counter} The amount demanded is {_money(notice.demand_amount)}{deadline}."
@@ -277,7 +270,7 @@ def build_summary(
     """
     _, points = build_script(report, language, debt)
     lines = [phrase("letter_summary_intro", language)]
-    lines += points[:-1] if points else []       # the trailing "what next" is replaced below
+    lines += points[:-1] if points else []  # the trailing "what next" is replaced below
     lines.append(phrase("letter_summary_relief", language))
     lines.append(phrase("letter_summary_keep_copy", language))
     # Not `what_next`: it opens with "I have written a letter for you", which
