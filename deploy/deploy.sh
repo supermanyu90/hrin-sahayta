@@ -46,6 +46,16 @@ for ROLE in roles/aiplatform.user roles/datastore.user roles/logging.logWriter r
   done
 done
 
+echo "==> Build permissions (Cloud Build runs as the default compute account)"
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
+BUILD_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+for TRY in 1 2 3 4 5 6; do
+  if gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$BUILD_SA" \
+       --role=roles/run.builder --condition=None --quiet >/dev/null 2>&1; then break; fi
+  [ "$TRY" = 6 ] && { echo "Could not grant roles/run.builder to $BUILD_SA"; exit 1; }
+  sleep 10
+done
+
 echo "==> Secrets (generated once, kept in Secret Manager)"
 for S in hs-counsellor-passcode hs-apps-script-secret; do
   if ! gcloud secrets describe "$S" --project "$PROJECT" >/dev/null 2>&1; then
