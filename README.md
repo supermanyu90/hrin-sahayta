@@ -86,8 +86,9 @@ The script:
 
 1. Open <https://script.google.com>, create a project, and paste `apps_script/Code.gs`.
    In Project Settings, tick "Show appsscript.json" and paste `apps_script/appsscript.json`.
-2. Project Settings → Script properties → add `HS_SECRET` with the value of
-   `gcloud secrets versions access latest --secret=hs-apps-script-secret`.
+2. Set `GCP_PROJECT` at the top of `Code.gs` to your project ID, then run `setup` once from the
+   editor and authorise it. It reads the shared secret straight from Secret Manager, so you never
+   copy it by hand.
 3. Deploy → New deployment → Web app → Execute as **Me**, access **Anyone** → authorise.
 4. Re-run the deploy with the web app URL:
    `APPS_SCRIPT_URL=https://script.google.com/macros/s/…/exec bash deploy/deploy.sh`

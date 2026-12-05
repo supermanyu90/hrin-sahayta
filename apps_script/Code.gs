@@ -2,20 +2,51 @@
  * Hrin Sahayta — Workspace actions web app.
  *
  * Deploy: Deploy > New deployment > Web app, "Execute as: Me",
- * "Who has access: Anyone". Then set the Script Property HS_SECRET to the
- * same value as APPS_SCRIPT_SECRET on Cloud Run. Every request must carry it.
+ * "Who has access: Anyone". Set GCP_PROJECT below to your project ID and run
+ * `setup` once from the editor: it reads the shared secret straight from
+ * Secret Manager (hs-apps-script-secret), so the secret is never copied by
+ * hand. Every request must carry it.
  *
  * Runs as the account owner, so letters are Google Docs in their Drive,
  * callbacks are events in their Calendar, and mail leaves from their Gmail.
  */
 
 var FOLDER_NAME = 'Hrin Sahayta cases';
+var GCP_PROJECT = 'project-117a2130-08aa-4943-9b4';
+var SECRET_NAME = 'hs-apps-script-secret';
+
+/** The shared secret, fetched once from Secret Manager and cached. */
+function secret_() {
+  var props = PropertiesService.getScriptProperties();
+  var cached = props.getProperty('HS_SECRET');
+  if (cached) return cached;
+  var url = 'https://secretmanager.googleapis.com/v1/projects/' + GCP_PROJECT +
+            '/secrets/' + SECRET_NAME + '/versions/latest:access';
+  var res = UrlFetchApp.fetch(url, {
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': GCP_PROJECT },
+    muteHttpExceptions: true
+  });
+  if (res.getResponseCode() !== 200) {
+    throw new Error('Secret Manager returned ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 200));
+  }
+  var value = Utilities.newBlob(Utilities.base64Decode(JSON.parse(res.getContentText()).payload.data))
+                .getDataAsString().trim();
+  props.setProperty('HS_SECRET', value);
+  return value;
+}
+
+/** Run once from the editor: authorises the script and caches the secret. */
+function setup() {
+  var n = secret_().length;
+  folder_();
+  Logger.log('Secret cached (' + n + ' characters). Drive folder ready. Now Deploy > New deployment > Web app.');
+}
 
 function doPost(e) {
   var out;
   try {
     var req = JSON.parse(e.postData.contents);
-    var secret = PropertiesService.getScriptProperties().getProperty('HS_SECRET');
+    var secret = secret_();
     if (!secret || req.secret !== secret) {
       out = { ok: false, error: 'unauthorised' };
     } else {
