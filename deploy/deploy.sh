@@ -36,9 +36,14 @@ gcloud firestore fields ttls update expire_at --collection-group=cases --enable-
 echo "==> Service account"
 gcloud iam service-accounts describe "$SA" --project "$PROJECT" >/dev/null 2>&1 || \
   gcloud iam service-accounts create "$SA_NAME" --display-name="Hrin Sahayta Cloud Run" --project "$PROJECT"
+# A new service account takes a few seconds to become visible to IAM; retry.
 for ROLE in roles/aiplatform.user roles/datastore.user roles/logging.logWriter roles/secretmanager.secretAccessor; do
-  gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role="$ROLE" \
-    --condition=None --quiet >/dev/null
+  for TRY in 1 2 3 4 5 6; do
+    if gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role="$ROLE" \
+         --condition=None --quiet >/dev/null 2>&1; then break; fi
+    [ "$TRY" = 6 ] && { echo "Could not grant $ROLE to $SA"; exit 1; }
+    sleep 10
+  done
 done
 
 echo "==> Secrets (generated once, kept in Secret Manager)"
