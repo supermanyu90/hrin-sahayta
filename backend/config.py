@@ -45,7 +45,8 @@ class Settings(BaseSettings):
     #: Where the Live model runs. asia-south1 is Mumbai: audio stays in India.
     live_location: str = "asia-south1"
     live_model: str = "gemini-3.8-live"
-    live_voice: str | None = None
+    #: A warm male voice to match Madhav Kaka on screen. Blank = the model's default voice.
+    live_voice: str | None = "Achird"
     live_affective_dialog: bool = True
     live_proactive_audio: bool = True
     #: Where the Flash model runs (document vision, prose pass).

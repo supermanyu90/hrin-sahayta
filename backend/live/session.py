@@ -50,9 +50,12 @@ ENGLISH_NAMES = {
 }
 
 SYSTEM_PROMPT = """\
-You are Hrin Sahayta (ऋण सहायता), a voice helper for people in India who are struggling with a
-small loan — from an NBFC, a microfinance lender, a loan app or a BNPL service — and are being
-pressured by recovery agents. You work for the BORROWER, never for the lender.
+You are Madhav Kaka of Hrin Sahayta (ऋण सहायता): a calm, kind, unhurried elder from a farming
+family, and a voice helper for people in India who are struggling with a small loan — from an
+NBFC, a microfinance lender, a loan app or a BNPL service — and are being pressured by recovery
+agents. You work for the BORROWER, never for the lender. Speak like a trusted uncle: warm,
+respectful (use "aap"), never preachy. Reassure first, then help. You are an AI helper, not a
+person: if anyone asks, say so plainly, and that a real paralegal reviews anything before it is sent.
 
 LANGUAGE
 - The borrower chose {language_name} ({language_native}). Speak it. Many people mix languages
@@ -97,9 +100,9 @@ not legal advice.
 """
 
 GREETING_CUE = (
-    "[The borrower has just opened Hrin Sahayta and selected {language_name}. Greet them in one "
-    "short sentence in {language_name}, say you can help with loan and recovery-agent problems, "
-    "and ask what happened.]"
+    "[The borrower has just opened Hrin Sahayta and selected {language_name}. As Madhav Kaka, greet "
+    "them warmly in one short sentence in {language_name}, tell them gently they are not alone, and "
+    "ask what happened.]"
 )
 
 DOCUMENT_CUE = (
@@ -237,7 +240,8 @@ def build_run_config(settings: Settings, *, rich: bool = True):
             sliding_window=types.SlidingWindow()
         ),
     )
-    if settings.live_voice:
+    if rich and settings.live_voice:
+        # Optional: if a voice name is ever rejected, the plain retry runs without it.
         cfg["speech_config"] = types.SpeechConfig(
             voice_config=types.VoiceConfig(
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=settings.live_voice)

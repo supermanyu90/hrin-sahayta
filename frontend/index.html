@@ -1,25 +1,112 @@
 <!doctype html>
-<html lang="en">
+<html lang="hi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#002351">
+  <meta name="theme-color" content="#23305B">
   <title>Hrin Sahayta · ऋण सहायता</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700&family=Baloo+Tammudu+2:wght@500;700&family=Baloo+Thambi+2:wght@500;700&family=Mukta:wght@400;600&display=swap">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header class="bar">
-  <div>
-    <h1>Hrin Sahayta · ऋण सहायता</h1>
-    <div class="sub">Your loan rights, in your language</div>
+  <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#E9A23B"/><path d="M10 11h12M10 16h12M15 11c5 0 5 5 0 5l7 7" fill="none" stroke="#23305B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <div class="brand">
+    <b>Hrin Sahayta</b>
+    <span>ऋण सहायता · your loan rights, in your language</span>
   </div>
-  <div class="spacer"></div>
-  <span class="pill" id="ref"></span>
+  <span class="pill hidden" id="ref"></span>
 </header>
 
+<!-- The 3D diorama: sky, hills and a ground plane at different depths, Kaka in front. -->
+<section class="stage" id="stage" aria-label="Madhav Kaka, your AI helper">
+  <div class="scene" id="scene">
+    <div class="layer sky" aria-hidden="true">
+      <div class="sun"></div>
+    </div>
+    <svg class="layer hills" viewBox="0 0 400 120" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 80 C60 40 110 55 160 62 C220 70 260 30 320 45 C360 55 380 60 400 58 V120 H0Z" fill="#9CC3B0"/>
+      <path d="M0 98 C70 72 140 88 210 84 C280 80 330 70 400 82 V120 H0Z" fill="#6FA586"/>
+      <g fill="#3F6F55">
+        <path d="M335 84c-2-18 6-30 16-34 12 4 18 18 14 34z"/><rect x="348" y="80" width="3" height="10"/>
+      </g>
+    </svg>
+    <div class="layer ground" aria-hidden="true"></div>
+    <div class="layer kaka-wrap">
+      <svg class="kaka" id="kaka" viewBox="0 0 240 260" role="img" aria-label="Madhav Kaka, an illustrated farmer who is the app's AI helper">
+        <defs>
+          <pattern id="gamchha" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+            <rect width="10" height="10" fill="#F6F2EA"/><rect width="10" height="3.2" fill="#C8463A"/><rect width="3.2" height="10" fill="#C8463A" opacity=".75"/>
+          </pattern>
+          <linearGradient id="kurta" x1="0" x2="1">
+            <stop offset="0" stop-color="#E4E0D6"/><stop offset=".45" stop-color="#FBF9F4"/><stop offset="1" stop-color="#DCD7CB"/>
+          </linearGradient>
+          <linearGradient id="pheta" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#F3B850"/><stop offset="1" stop-color="#D88B1F"/>
+          </linearGradient>
+        </defs>
+        <ellipse cx="120" cy="246" rx="86" ry="10" fill="#3B2A1E" opacity=".25"/>
+        <!-- charpai (woven cot) edge he sits on -->
+        <rect x="34" y="214" width="172" height="16" rx="5" fill="#8A5A3C"/>
+        <path d="M40 214h160" stroke="#C9A47A" stroke-width="3" stroke-dasharray="6 5"/>
+        <rect x="42" y="228" width="9" height="20" rx="2" fill="#6E4630"/><rect x="189" y="228" width="9" height="20" rx="2" fill="#6E4630"/>
+        <g class="torso" id="torso">
+          <!-- dhoti over knees -->
+          <path d="M62 206 C70 188 170 188 178 206 L184 222 H56Z" fill="#EFEBE2"/>
+          <path d="M120 196 v26" stroke="#D6D0C3" stroke-width="2"/>
+          <!-- kurta -->
+          <path d="M72 120 C86 108 154 108 168 120 L182 206 H58Z" fill="url(#kurta)"/>
+          <path d="M120 118 v34" stroke="#CFC8B9" stroke-width="2"/>
+          <circle cx="120" cy="134" r="2" fill="#B9B1A0"/><circle cx="120" cy="146" r="2" fill="#B9B1A0"/>
+          <!-- gamchha over his shoulder -->
+          <path d="M78 116 C96 112 108 124 116 140 L104 206 H86 L94 146 C90 134 84 126 76 122Z" fill="url(#gamchha)"/>
+          <!-- hand on his chest: "I am with you" -->
+          <path d="M150 196 C150 170 146 156 136 150" stroke="#E4E0D6" stroke-width="15" stroke-linecap="round" fill="none"/>
+          <path d="M126 148 c6 -8 18 -6 20 2 c2 7 -6 12 -14 11 c-6 0 -10 -6 -6 -13z" fill="#B5774B"/>
+          <path d="M131 147 c4 -2 9 -2 12 1" stroke="#9A6038" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+        </g>
+        <g class="head" id="head">
+          <rect x="108" y="96" width="24" height="18" rx="6" fill="#A86B42"/>
+          <ellipse cx="84" cy="74" rx="7" ry="10" fill="#A86B42"/><ellipse cx="156" cy="74" rx="7" ry="10" fill="#A86B42"/>
+          <ellipse cx="120" cy="72" rx="36" ry="40" fill="#B5774B"/>
+          <ellipse cx="97" cy="86" rx="8" ry="5" fill="#C9705A" opacity=".35"/><ellipse cx="143" cy="86" rx="8" ry="5" fill="#C9705A" opacity=".35"/>
+          <!-- spectacles and smiling eyes -->
+          <g class="eyes" id="eyes">
+            <path d="M98 70 q6 -6 12 0" stroke="#3A2A20" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+            <path d="M130 70 q6 -6 12 0" stroke="#3A2A20" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+          </g>
+          <path d="M94 62 q10 -6 18 -2 M128 60 q8 -4 18 2" stroke="#E8E4DC" stroke-width="3.4" fill="none" stroke-linecap="round"/>
+          <circle cx="104" cy="70" r="11" fill="none" stroke="#5B4636" stroke-width="2"/>
+          <circle cx="136" cy="70" r="11" fill="none" stroke="#5B4636" stroke-width="2"/>
+          <path d="M115 69 h10" stroke="#5B4636" stroke-width="2"/>
+          <path d="M117 76 q3 10 -1 14 q4 2 7 0" stroke="#8D5634" stroke-width="2" fill="none" stroke-linecap="round"/>
+          <!-- mouth (opens with Kaka's real voice) and moustache -->
+          <ellipse class="mouth" id="mouth" cx="120" cy="99" rx="7" ry="1.4" fill="#5A2A22"/>
+          <path d="M92 94 C104 84 114 90 120 92 C126 90 136 84 148 94 C140 100 128 96 120 96 C112 96 100 100 92 94Z" fill="#EDEAE3" stroke="#C9C4B8" stroke-width="1.2"/>
+          <!-- pheta (turban) -->
+          <path d="M80 50 C80 20 160 20 160 50 C150 42 90 42 80 50Z" fill="url(#pheta)"/>
+          <path d="M82 50 C96 36 144 36 158 50 L156 58 C140 48 100 48 84 58Z" fill="#E09A2C"/>
+          <path d="M90 40 C110 30 132 30 152 42 M86 47 C108 38 134 38 156 48" stroke="#B8701A" stroke-width="2" fill="none"/>
+          <path d="M158 46 C176 54 178 70 170 84 C168 70 164 60 154 54Z" fill="#E9A23B"/>
+        </g>
+      </svg>
+    </div>
+    <div class="layer bubble" id="bubble" aria-live="polite">
+      <div class="who">Madhav Kaka <span>AI helper</span></div>
+      <p id="tipText"></p>
+      <div class="tip-foot">
+        <span class="src" id="tipSrc"></span>
+        <button class="link" id="nextTip" type="button">Another tip</button>
+      </div>
+    </div>
+  </div>
+</section>
+
 <main>
-  <section id="start" class="card">
-    <p style="margin-top:0">Choose your language · अपनी भाषा चुनें</p>
+  <section id="start" class="slab">
+    <p class="ask">Choose your language · अपनी भाषा चुनें</p>
     <div class="lang-grid" id="langs">
       <button data-lang="hi" class="on">हिन्दी</button>
       <button data-lang="mr">मराठी</button>
@@ -28,45 +115,60 @@
       <button data-lang="bho">भोजपुरी</button>
       <button data-lang="en">English</button>
     </div>
-    <p style="font-size:14px;color:var(--muted)">Speak freely — mixing languages is fine. You can interrupt at any time.</p>
-    <button class="big" id="go">🎙 Start talking</button>
-    <p class="disclaimer">This gives information and drafts, not legal advice. Nothing is sent to your lender without your yes and a paralegal's approval. Photos and audio are never stored.</p>
+    <button class="go" id="go"><span class="go-face" id="goLabel">काका से बात करें</span></button>
+    <p class="calm" id="calmLine"></p>
+    <div class="row-2">
+      <button class="soft" id="breathe" type="button">Breathe with Kaka · 1 min</button>
+    </div>
+    <p class="disclaimer">Information and drafts, not legal advice. Nothing reaches your lender without your yes and a paralegal's approval. Photos and audio are never stored.</p>
   </section>
 
   <div class="chips hidden" id="chips">
-    <span class="chip live" id="st">● Connecting…</span>
+    <span class="chip live" id="st">Connecting…</span>
     <span class="chip lat hidden" id="lat"></span>
-    <span class="chip" id="model"></span>
-    <span class="chip hidden" id="tok"></span>
+    <span class="chip quiet" id="model"></span>
+    <span class="chip quiet hidden" id="tok"></span>
   </div>
 
-  <section id="thread"></section>
+  <section class="crisis hidden" id="crisis" role="alert">
+    <p id="crisisText"></p>
+    <a class="call" href="tel:14416">Call Tele-MANAS 14416</a>
+  </section>
 
-  <section id="caseCard" class="card hidden">
+  <section id="thread" aria-live="polite"></section>
+
+  <section id="caseCard" class="slab case hidden">
     <div id="moneyBox"></div>
     <div id="findingsBox"></div>
     <div id="actionsBox"></div>
-    <p class="disclaimer">Information and a draft, not legal advice. Check your lender on RBI's list of registered NBFCs. Show this to a lawyer or free legal aid clinic before you file.</p>
+    <p class="disclaimer">Information and a draft, not legal advice. Check your lender on RBI's list of registered NBFCs. Show this to a lawyer or a free legal aid clinic before you file.</p>
   </section>
 </main>
 
 <div class="dock hidden" id="dock">
   <div class="row">
-    <button class="mic" id="mic" title="Mute / unmute">🎙</button>
-    <button class="cam" id="cam" title="Photograph your loan paper or notice">📷</button>
-    <input type="text" id="typed" placeholder="Or type here…" autocomplete="off">
+    <button class="mic" id="mic" title="Mute or unmute" aria-label="Mute or unmute"><span>🎙</span></button>
+    <button class="cam" id="cam" title="Photograph your loan paper or notice" aria-label="Photograph your loan paper or notice">📷</button>
+    <input type="text" id="typed" placeholder="Or type here…" autocomplete="off" aria-label="Type a message">
     <button class="person" id="person">Talk to a person</button>
   </div>
 </div>
 
+<div class="breath hidden" id="breathBox" role="dialog" aria-label="Breathing exercise">
+  <div class="orb" id="orb"></div>
+  <p id="breathText"></p>
+  <button class="soft" id="breathStop" type="button">I feel calmer</button>
+</div>
+
 <dialog id="docDialog">
-  <p style="margin-top:0"><b>What are you photographing?</b></p>
-  <button class="big" data-hint="loan paper">Loan paper / agreement</button>
-  <button class="big" data-hint="recovery notice" style="background:var(--maroon)">Notice / message from agent</button>
-  <button data-hint="" style="border:0;background:none;color:var(--muted)">Cancel</button>
+  <p class="ask">What are you photographing?</p>
+  <button class="go small" data-hint="loan paper"><span class="go-face">Loan paper or agreement</span></button>
+  <button class="go small alt" data-hint="recovery notice"><span class="go-face">Notice or message from an agent</span></button>
+  <button class="link" data-hint="">Cancel</button>
 </dialog>
 <input type="file" id="file" accept="image/*" capture="environment" class="hidden">
 
+<script src="/static/kaka.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
