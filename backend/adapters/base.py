@@ -107,9 +107,8 @@ class DocumentParser(Adapter):
 class LLM(Adapter):
     """Text completion. Used only to tighten prose over a deterministic skeleton.
 
-    Note the absence of a `temperature` knob: current Claude models reject
-    sampling parameters outright, so depth/cost is expressed as `effort` and
-    determinism comes from the templates, not from the decoder.
+    Note the absence of a `temperature` knob: depth/cost is expressed as
+    `effort`, and determinism comes from the templates, not from the decoder.
     """
 
     @abstractmethod

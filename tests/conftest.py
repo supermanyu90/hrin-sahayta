@@ -8,7 +8,7 @@ an ordinary `pytest -q` was spending money.
 
 Environment variables take precedence over `.env` in pydantic-settings, so
 blanking them here masks whatever the developer has configured. Tests that
-want a provider still pass it explicitly — `Settings(anthropic_api_key="x")` —
+want a provider still pass it explicitly — `Settings(google_cloud_project="x")` —
 and those init arguments outrank both.
 
 The rule this enforces: a test run means the same thing on a laptop with every
@@ -63,7 +63,7 @@ def _no_accidental_network(monkeypatch: pytest.MonkeyPatch) -> None:
                 "offline implementations or stub the SDK — see tests/conftest.py."
             )
 
-    for module, attr in (("anthropic", "AsyncAnthropic"), ("google.genai", "Client")):
+    for module, attr in (("google.genai", "Client"),):
         # raising=False covers an SDK that is not installed in this environment.
         with contextlib.suppress(ImportError, AttributeError, ModuleNotFoundError):
             monkeypatch.setattr(f"{module}.{attr}", _refuse, raising=False)
